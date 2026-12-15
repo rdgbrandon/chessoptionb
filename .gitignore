@@ -21,3 +21,7 @@ dist/
 
 # Local engine binary
 .tools/
+
+# Vercel CLI
+.vercel
+.env.local
