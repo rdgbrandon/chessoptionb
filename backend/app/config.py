@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     chesscom_user_agent: str = "chess-coach/0.1 (contact: you@example.com)"
 
     database_path: str = "data/chess_coach.db"
+    # A Postgres database for hosts without a lasting disk. If set, the SQLite file is not used.
+    database_url: str = ""
 
     stockfish_path: str = "/usr/games/stockfish"
     engine_time_per_move: float = 0.25

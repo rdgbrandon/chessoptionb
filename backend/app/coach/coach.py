@@ -19,7 +19,7 @@ from app.coach.providers.base import Message, Original, Provider, ProviderError,
 from app.coach.student_view import student_view
 from app.coach.tools import TOOLS, ToolBox
 from app.coach.validator import SQUARE, Check, Grounding, check, move_number, moves_in, normalize, sentences
-from app.db import CoachNote, LLMCall
+from app.db import CoachNote, LLMCall, store
 from app.schemas import ChatTurn
 
 MAX_TOOL_ROUNDS = 3
@@ -267,8 +267,7 @@ class Coach:
     def _save_note(self, task: Task, text: str) -> None:
         if key := self._note_id(task):
             with Session(self._database) as session:
-                session.merge(CoachNote(**key, text=text))
-                session.commit()
+                store(session, CoachNote(**key, text=text))
 
 
 async def _lookups(game: AnalyzedGame, ply: int, question: str, toolbox: ToolBox) -> list[dict]:

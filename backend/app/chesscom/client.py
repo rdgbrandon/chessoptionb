@@ -16,7 +16,7 @@ import httpx
 from sqlalchemy import Engine
 from sqlmodel import Session
 
-from app.db import CachedResponse
+from app.db import CachedResponse, store
 
 log = logging.getLogger("uvicorn.error")
 
@@ -100,8 +100,7 @@ class ChessComClient:
                         url=url, body=response.text, etag=response.headers.get("ETag"), fetched_at=time.time()
                     )
                 body = cached.body
-                session.merge(cached)
-                session.commit()
+                store(session, cached)
                 return json.loads(body)
 
     async def _request(self, url: str, headers: dict[str, str]) -> httpx.Response:

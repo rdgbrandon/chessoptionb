@@ -12,7 +12,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session
 
 from app.config import Settings
-from app.db import EngineResult
+from app.db import EngineResult, store
 
 log = logging.getLogger("uvicorn.error")
 
@@ -85,8 +85,7 @@ class EnginePool:
         ]
         fen, depth, multipv = key
         with Session(self._database) as session:
-            session.merge(EngineResult(fen=fen, depth=depth, multipv=multipv, lines=LINES.dump_json(lines).decode()))
-            session.commit()
+            store(session, EngineResult(fen=fen, depth=depth, multipv=multipv, lines=LINES.dump_json(lines).decode()))
         return lines
 
     async def analyse_game(self, positions: Sequence[chess.Board]) -> AsyncIterator[tuple[int, list[Line]]]:

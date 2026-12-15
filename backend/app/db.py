@@ -1,10 +1,11 @@
-"""SQLite tables and engine setup."""
+"""Tables and database setup: a SQLite file, or Postgres on hosts without a lasting disk."""
 
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import Engine
-from sqlmodel import Field, SQLModel, create_engine
+from sqlalchemy import Engine, make_url
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import Field, Session, SQLModel, create_engine
 
 
 class CachedResponse(SQLModel, table=True):
@@ -80,8 +81,32 @@ class LLMCall(SQLModel, table=True):
     answer: str
 
 
-def create_database(path: Path) -> Engine:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    engine = create_engine(f"sqlite:///{path}")
+def create_database(path: Path, url: str = "") -> Engine:
+    """Open the Postgres database at `url`, or else the SQLite file at `path`, and create missing tables."""
+    if url:
+        engine = create_engine(
+            make_url(url).set(drivername="postgresql+psycopg"),
+            pool_pre_ping=True,  # A hosted database closes idle connections.
+            connect_args={"prepare_threshold": None},  # Its connection pooler may not keep prepared statements.
+        )
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        engine = create_engine(f"sqlite:///{path}")
     SQLModel.metadata.create_all(engine)
     return engine
+
+
+def store(session: Session, *rows: SQLModel) -> None:
+    """Insert or update, and commit."""
+    try:
+        _merge(session, rows)
+    except IntegrityError:
+        # Another server inserted the same row in between. Now it is found and updated.
+        session.rollback()
+        _merge(session, rows)
+
+
+def _merge(session: Session, rows: tuple[SQLModel, ...]) -> None:
+    for row in rows:
+        session.merge(row)
+    session.commit()

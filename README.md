@@ -55,6 +55,17 @@ docker compose exec ollama ollama pull qwen3:4b-instruct
 
 To use a hosted model instead, set `LLM_PROVIDER=api`, `API_VENDOR` (`anthropic` or `openai`) and the matching key in `.env`. `API_MODEL` is optional for Anthropic (the default is `claude-opus-5-5`) and required for OpenAI.
 
+### Deploy to Vercel
+
+`vercel.json` puts the frontend and the backend's Docker image, Stockfish included, behind one address. Run `vercel deploy --prod` from the repository root. The project needs the framework preset "Services" and these environment variables:
+
+| Variable | Value |
+|---|---|
+| `PORT` | `8000`, the port the backend listens on |
+| `DATABASE_URL` | a Postgres database, such as Neon from the Vercel Marketplace. Vercel's disk is temporary, so a SQLite file would lose the games. |
+| `LLM_PROVIDER` | `api`, because Vercel cannot reach the Ollama on your computer |
+| `API_VENDOR` and its key | as described above. Keep the key in Vercel only. |
+
 | Key | Action |
 |---|---|
 | Left / Right | Previous / next move |

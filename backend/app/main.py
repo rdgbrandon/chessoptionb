@@ -21,7 +21,7 @@ from app.coach.providers import create_provider
 from app.coach.providers.base import Provider
 from app.coach.tools import ToolBox
 from app.config import Settings, get_settings
-from app.db import Game, create_database
+from app.db import Game, create_database, store
 from app.engine.stockfish import EnginePool, EngineUnavailable
 from app.schemas import ChatRequest, GameDetail, GameListItem, PlayerSummary, StudentSide
 
@@ -76,9 +76,7 @@ async def player_games(
 ) -> list[GameListItem]:
     games = await recent_games(client, username, limit)
     items = [GameListItem.for_player(game, username) for game in games]
-    for game in games:
-        session.merge(game)
-    session.commit()
+    store(session, *games)
     return items
 
 
@@ -200,7 +198,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        app.state.database = create_database(settings.database_file)
+        app.state.database = create_database(settings.database_file, settings.database_url)
         async with httpx.AsyncClient(
             headers={"User-Agent": user_agent(settings.chesscom_user_agent)},
             timeout=15,

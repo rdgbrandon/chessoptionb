@@ -3,6 +3,7 @@ chess==2.0.0
 fastapi==0.168.1
 httpx==0.29.0
 openai==3.69.1
+psycopg[binary]==3.3.10
 pydantic-settings==2.16.4
 sqlmodel==0.0.50
 uvicorn[standard]==0.57.0
