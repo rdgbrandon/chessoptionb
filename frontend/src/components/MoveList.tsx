@@ -1,10 +1,17 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
+import type { MoveReview } from '../api'
+import { CLASSIFICATIONS } from '../lib/classification'
 import type { GameMove } from '../lib/pgn'
+import ClassificationBadge from './ClassificationBadge'
 
 interface MoveListProps {
   moves: GameMove[]
   currentPly: number
   onSelect: (ply: number) => void
+  /** One review per move, once the analysis is done. */
+  reviews?: MoveReview[]
+  /** Shown below the row of the current move. */
+  detail?: ReactNode
 }
 
 interface Row {
@@ -26,10 +33,12 @@ function toRows(moves: GameMove[]): Row[] {
   return rows
 }
 
-export default function MoveList({ moves, currentPly, onSelect }: MoveListProps) {
+export default function MoveList({ moves, currentPly, onSelect, reviews, detail }: MoveListProps) {
   const listRef = useRef<HTMLOListElement>(null)
 
-  // Keep the current move visible by scrolling the list only, never the page.
+  const hasDetail = Boolean(detail)
+
+  // Keep the current move and its detail visible by scrolling the list only, never the page.
   useEffect(() => {
     const list = listRef.current
     if (!list) return
@@ -44,13 +53,16 @@ export default function MoveList({ moves, currentPly, onSelect }: MoveListProps)
     } else if (top + row.offsetHeight > list.scrollTop + list.clientHeight) {
       list.scrollTop = top + row.offsetHeight - list.clientHeight
     }
-  }, [currentPly])
+  }, [currentPly, hasDetail])
 
   function cell(move: GameMove | undefined) {
     if (!move) return <span />
     const isCurrent = move.ply === currentPly
+    const classification = reviews?.[move.ply - 1]?.classification
+    const notable = classification && CLASSIFICATIONS[classification].notable ? classification : undefined
     return (
-      <span>
+      <span className="flex items-center gap-3">
+        <span className="w-5">{notable && <ClassificationBadge classification={notable} className="block size-5" />}</span>
         <button
           type="button"
           aria-current={isCurrent || undefined}
@@ -58,6 +70,7 @@ export default function MoveList({ moves, currentPly, onSelect }: MoveListProps)
           className={`-ml-2 cursor-pointer rounded px-2 py-0.5 font-semibold ${
             isCurrent ? 'bg-[#565552] text-white' : 'text-ink-muted hover:bg-raised-hover hover:text-white'
           }`}
+          style={notable && { color: CLASSIFICATIONS[notable].ink }}
         >
           {move.san}
         </button>
@@ -70,15 +83,15 @@ export default function MoveList({ moves, currentPly, onSelect }: MoveListProps)
       {toRows(moves).map((row) => {
         const isCurrentRow = row.white?.ply === currentPly || row.black?.ply === currentPly
         return (
-          <li
-            key={row.moveNumber}
-            className={`grid grid-cols-[3.75rem_6rem_1fr] items-center px-3 py-[5px] ${
-              isCurrentRow ? 'bg-raised' : 'even:bg-white/[0.025]'
-            }`}
-          >
-            <span className="font-semibold text-ink-faint">{row.moveNumber}.</span>
-            {cell(row.white)}
-            {cell(row.black)}
+          <li key={row.moveNumber} className="even:bg-white/[0.025]">
+            <div
+              className={`grid grid-cols-[2.75rem_8.5rem_1fr] items-center px-3 py-[5px] ${isCurrentRow ? 'bg-raised/70' : ''}`}
+            >
+              <span className="font-semibold text-ink-faint">{row.moveNumber}.</span>
+              {cell(row.white)}
+              {cell(row.black)}
+            </div>
+            {isCurrentRow && detail}
           </li>
         )
       })}

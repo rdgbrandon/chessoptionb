@@ -1,5 +1,5 @@
 import pytest
-from conftest import make_raw_game
+from tests.conftest import make_raw_game
 
 from app.chesscom.client import BASE_URL
 from app.chesscom.games import opening_name, to_game

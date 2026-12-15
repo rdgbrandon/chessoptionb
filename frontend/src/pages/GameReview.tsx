@@ -2,12 +2,14 @@ import { Link, useParams } from 'react-router'
 import { gameUrl, type GameDetail } from '../api'
 import GameViewer from '../components/GameViewer'
 import { Failure, Loading } from '../components/Status'
+import { useAnalysis } from '../hooks/useAnalysis'
 import { useJson } from '../hooks/useJson'
 import { capitalize, formatDate, formatTimeControl } from '../lib/format'
 
 export default function GameReview() {
   const { username = '', gameId = '' } = useParams()
   const { data: game, error, retry } = useJson<GameDetail>(gameUrl(gameId))
+  const analysis = useAnalysis(gameId)
 
   const backLink = (
     <Link
@@ -32,6 +34,8 @@ export default function GameReview() {
     <GameViewer
       pgn={game.pgn}
       username={username}
+      analysis={analysis.state}
+      onRetryAnalysis={analysis.retry}
       header={
         <>
           {backLink}

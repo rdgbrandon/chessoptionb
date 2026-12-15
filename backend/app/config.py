@@ -9,6 +9,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 ENV_FILE = BACKEND_DIR.parent / ".env"
 
+# Slope of the Lichess curve from centipawns to win probability. Independent of
+# rating for now; a per-rating-band value could replace it.
+WIN_PCT_SLOPE = 0.00368208
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ENV_FILE, extra="ignore")

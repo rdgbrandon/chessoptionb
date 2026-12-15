@@ -1,3 +1,5 @@
+import type { Evaluation } from '../api'
+
 const SECONDS_PER_DAY = 86400
 
 /** Chess.com's time control codes in words: "600" -> "10 min", "180+2" -> "3 | 2". */
@@ -38,4 +40,11 @@ export function formatDate(epochSeconds: number): string {
 
 export function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** "+3.85", "-0.40", "M3", "-M3", or "#" once the game has ended in mate. */
+export function formatEvaluation({ cp, mate }: Pick<Evaluation, 'cp' | 'mate'>, digits = 2): string {
+  if (mate !== null) return mate === 0 ? '#' : `${mate < 0 ? '-' : ''}M${Math.abs(mate)}`
+  const pawns = ((cp ?? 0) / 100).toFixed(digits)
+  return Number(pawns) === 0 ? (0).toFixed(digits) : `${Number(pawns) > 0 ? '+' : ''}${pawns}`
 }

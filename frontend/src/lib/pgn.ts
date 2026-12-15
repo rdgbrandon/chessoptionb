@@ -10,6 +10,8 @@ export interface GameMove {
   san: string
   from: string
   to: string
+  /** The move in UCI notation, such as "e7e8q". */
+  uci: string
   fenAfter: string
 }
 
@@ -46,6 +48,7 @@ export function parseGame(pgn: string): ParsedGame {
       san: move.san,
       from: move.from,
       to: move.to,
+      uci: move.lan,
       fenAfter: move.after,
     })),
     white: { name: header('White') ?? 'White', rating: header('WhiteElo') },

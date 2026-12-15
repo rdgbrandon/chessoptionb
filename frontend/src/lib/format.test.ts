@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { formatResult, formatTimeControl } from './format'
+import { formatEvaluation, formatResult, formatTimeControl } from './format'
 
 it.each([
   ['600', '10 min'],
@@ -19,4 +19,15 @@ it('says how a game ended', () => {
 
 it('leaves out a reason it does not know', () => {
   expect(formatResult('loss', 'lose')).toBe('Lost')
+})
+
+it.each([
+  [{ cp: 385, mate: null }, '+3.85'],
+  [{ cp: -40, mate: null }, '-0.40'],
+  [{ cp: 0, mate: null }, '0.00'],
+  [{ cp: null, mate: 3 }, 'M3'],
+  [{ cp: null, mate: -2 }, '-M2'],
+  [{ cp: null, mate: 0 }, '#'],
+])('formats the evaluation %j as %s', (evaluation, text) => {
+  expect(formatEvaluation(evaluation)).toBe(text)
 })

@@ -33,6 +33,15 @@ class Game(SQLModel, table=True):
     opening: str | None = None
 
 
+class EngineResult(SQLModel, table=True):
+    """Stockfish's lines for one position, as JSON. Positions are never analyzed twice."""
+
+    fen: str = Field(primary_key=True)
+    depth: int = Field(primary_key=True)
+    multipv: int = Field(primary_key=True)
+    lines: str
+
+
 def create_database(path: Path) -> Engine:
     path.parent.mkdir(parents=True, exist_ok=True)
     engine = create_engine(f"sqlite:///{path}")
