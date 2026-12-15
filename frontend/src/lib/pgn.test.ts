@@ -1,7 +1,7 @@
 import { Chess } from 'chess.js'
 import { describe, expect, it } from 'vitest'
 import { parseGame, sideOf } from './pgn'
-import { SAMPLE_PGN, SAMPLE_USERNAME } from './sampleGame'
+import { SAMPLE_PGN, SAMPLE_USERNAME } from '../test/sampleGame'
 
 const CHESSCOM_PGN = `[Event "Live Chess"]
 [Date "2024.01.02"]
@@ -27,7 +27,6 @@ describe('parseGame', () => {
 
     expect(game.moves.map((move) => move.san)).toEqual(['e4', 'e5', 'Qh5', 'Nc6', 'Bc4', 'Nf6', 'Qxf7#'])
     expect(game.white).toEqual({ name: 'Alice', rating: '1240' })
-    expect(game.result).toBe('1-0')
   })
 
   it('keeps the start position and numbering of a game that starts with black to move', () => {

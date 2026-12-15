@@ -2,15 +2,15 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { parseGame } from '../lib/pgn'
-import { SAMPLE_PGN, SAMPLE_USERNAME } from '../lib/sampleGame'
-import GameReview from './GameReview'
+import { SAMPLE_PGN, SAMPLE_USERNAME } from '../test/sampleGame'
+import GameViewer from './GameViewer'
 
 const game = parseGame(SAMPLE_PGN)
 const board = () => screen.getByTestId('board')
 const fenAt = (ply: number) => (ply === 0 ? game.startFen : game.moves[ply - 1]!.fenAfter)
 
 function renderReview(username = SAMPLE_USERNAME) {
-  render(<GameReview pgn={SAMPLE_PGN} username={username} />)
+  render(<GameViewer pgn={SAMPLE_PGN} username={username} />)
   return userEvent.setup()
 }
 
@@ -82,7 +82,7 @@ describe('orientation', () => {
 })
 
 it('explains when a PGN cannot be read', () => {
-  render(<GameReview pgn="1. e4 e5 2. Ke3 *" username="anyone" />)
+  render(<GameViewer pgn="1. e4 e5 2. Ke3 *" username="anyone" />)
 
   expect(screen.getByRole('alert')).toHaveTextContent('could not be read')
 })

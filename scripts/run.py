@@ -102,11 +102,15 @@ def stop(process):
 
 def dev():
     setup()
+    # watchfiles restarts the server on changes. uvicorn's own --reload sends its
+    # worker a console Ctrl+C, which can hang on Windows and leave old code running.
+    # The relative path keeps spaces in the project's location out of the command.
+    server = f"{VENV_PYTHON.relative_to(BACKEND)} -m uvicorn app.main:app --port 8000"
     # Run Vite through node directly: the npm shim would outlive us on Windows.
     vite = FRONTEND / "node_modules" / "vite" / "bin" / "vite.js"
     processes = [
-        start([str(VENV_PYTHON), "-m", "uvicorn", "app.main:app", "--reload",
-               "--reload-dir", "app", "--port", "8000"], BACKEND),
+        start([str(VENV_PYTHON), "-m", "watchfiles", "--filter", "python",
+               "--target-type", "command", server, "app"], BACKEND),
         start([shutil.which("node"), str(vite)], FRONTEND),
     ]
     print("\nApp: http://localhost:5173   API: http://localhost:8000/docs   Ctrl+C stops both\n", flush=True)

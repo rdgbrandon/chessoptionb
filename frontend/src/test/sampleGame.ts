@@ -1,4 +1,4 @@
-/** Byrne vs Fischer, 1956. Stands in for a Chess.com game until Milestone 2. */
+/** Byrne vs Fischer, 1956. A complete game for tests. */
 export const SAMPLE_USERNAME = 'Robert James Fischer'
 
 export const SAMPLE_PGN = `[Event "Rosenwald Memorial"]

@@ -1,0 +1,41 @@
+const SECONDS_PER_DAY = 86400
+
+/** Chess.com's time control codes in words: "600" -> "10 min", "180+2" -> "3 | 2". */
+export function formatTimeControl(code: string): string {
+  if (code.startsWith('1/')) {
+    const days = Number(code.slice(2)) / SECONDS_PER_DAY
+    return days === 1 ? '1 day' : `${days} days`
+  }
+  const [base = 0, increment = 0] = code.split('+').map(Number)
+  if (increment) return base % 60 === 0 ? `${base / 60} | ${increment}` : `${base} sec | ${increment}`
+  return base < 60 ? `${base} sec` : `${base / 60} min`
+}
+
+const REASONS: Record<string, string> = {
+  checkmated: 'checkmate',
+  resigned: 'resignation',
+  timeout: 'timeout',
+  abandoned: 'abandonment',
+  agreed: 'agreement',
+  repetition: 'repetition',
+  stalemate: 'stalemate',
+  insufficient: 'insufficient material',
+  '50move': 'the 50-move rule',
+  timevsinsufficient: 'timeout vs insufficient material',
+}
+
+const OUTCOMES = { win: 'Won', loss: 'Lost', draw: 'Drawn' }
+
+/** ("win", "checkmated") -> "Won by checkmate". */
+export function formatResult(outcome: keyof typeof OUTCOMES, reason: string): string {
+  const how = REASONS[reason]
+  return how ? `${OUTCOMES[outcome]} by ${how}` : OUTCOMES[outcome]
+}
+
+export function formatDate(epochSeconds: number): string {
+  return new Date(epochSeconds * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+export function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}

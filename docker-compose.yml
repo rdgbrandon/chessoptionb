@@ -5,8 +5,11 @@ services:
       - path: .env
         required: false
     environment:
-      # The image always installs Stockfish here, whatever a local .env says.
+      # Paths inside the container, whatever a local .env says.
       STOCKFISH_PATH: /usr/games/stockfish
+      DATABASE_PATH: /data/chess_coach.db
+    volumes:
+      - data:/data
     ports:
       - "8000:8000"
     healthcheck:
@@ -31,4 +34,5 @@ services:
       - ollama:/root/.ollama
 
 volumes:
+  data:
   ollama:

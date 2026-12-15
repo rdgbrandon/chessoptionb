@@ -23,9 +23,6 @@ export interface ParsedGame {
   moves: GameMove[]
   white: Player
   black: Player
-  event: string | null
-  date: string | null
-  result: string
 }
 
 /** Parse a PGN into positions the board can step through. Throws on an invalid PGN. */
@@ -53,9 +50,6 @@ export function parseGame(pgn: string): ParsedGame {
     })),
     white: { name: header('White') ?? 'White', rating: header('WhiteElo') },
     black: { name: header('Black') ?? 'Black', rating: header('BlackElo') },
-    event: header('Event'),
-    date: header('Date'),
-    result: headers.Result ?? '*',
   }
 }
 

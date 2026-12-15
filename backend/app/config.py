@@ -6,13 +6,16 @@ from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+ENV_FILE = BACKEND_DIR.parent / ".env"
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ENV_FILE, extra="ignore")
 
     chesscom_user_agent: str = "chess-coach/0.1 (contact: you@example.com)"
+
+    database_path: str = "data/chess_coach.db"
 
     stockfish_path: str = "/usr/games/stockfish"
     engine_time_per_move: float = 0.25
@@ -27,6 +30,10 @@ class Settings(BaseSettings):
     api_model: str = ""
     ollama_url: str = "http://ollama:11434"
     ollama_model: str = "qwen3:4b"
+
+    @property
+    def database_file(self) -> Path:
+        return BACKEND_DIR / self.database_path  # an absolute path replaces BACKEND_DIR
 
 
 @lru_cache
