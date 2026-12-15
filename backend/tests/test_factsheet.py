@@ -101,6 +101,13 @@ def test_key_moments_are_the_costliest_own_moves_in_game_order():
     assert min(move.ep_loss for move in moments) >= max(others)
 
 
+def test_a_book_move_is_no_key_moment_even_if_it_costs_something():
+    review = analyzed("rapid_594").review.model_copy(deep=True)
+    review.moves[0].ep_loss = 0.5
+    assert review.moves[0].classification == "book"
+    assert review.moves[0] not in key_moments(review, white=True)
+
+
 def test_a_clean_game_is_filled_up_with_strong_moves():
     game = analyzed("century")
     labels = [move.classification for move in key_moments(game.review, white=False)]

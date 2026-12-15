@@ -7,7 +7,7 @@ import pytest
 from sqlmodel import Session
 
 from app.config import Settings, get_settings
-from app.db import EngineResult, Game, create_database
+from app.db import EngineResult, create_database
 from app.engine.stockfish import EnginePool, Line, finished_game
 from tests.conftest import make_raw_game
 from tests.test_review import GAMES

@@ -14,7 +14,7 @@ const fenAt = (ply: number) => (ply === 0 ? game.startFen : game.moves[ply - 1]!
 const RUNNING: AnalysisState = { status: 'running', done: 23, total: 82 }
 
 function renderReview(username = SAMPLE_USERNAME, analysis = RUNNING, onRetry = () => {}) {
-  render(<GameViewer pgn={SAMPLE_PGN} username={username} analysis={analysis} onRetryAnalysis={onRetry} />)
+  render(<GameViewer gameId="game-1" pgn={SAMPLE_PGN} username={username} analysis={analysis} onRetryAnalysis={onRetry} />)
   return userEvent.setup()
 }
 
@@ -86,7 +86,7 @@ describe('orientation', () => {
 })
 
 it('explains when a PGN cannot be read', () => {
-  render(<GameViewer pgn="1. e4 e5 2. Ke3 *" username="anyone" analysis={RUNNING} onRetryAnalysis={() => {}} />)
+  render(<GameViewer gameId="game-1" pgn="1. e4 e5 2. Ke3 *" username="anyone" analysis={RUNNING} onRetryAnalysis={() => {}} />)
 
   expect(screen.getByRole('alert')).toHaveTextContent('could not be read')
 })

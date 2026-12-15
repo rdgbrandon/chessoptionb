@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { analyzeGame, type AnalysisEvent } from './api'
+import { analyzeGame, askCoach, type AnalysisEvent } from './api'
 
 /** A streamed response whose chunks are cut wherever the network happens to cut them. */
 function stubStream(chunks: string[]) {
@@ -39,4 +39,17 @@ it('reports a backend that cannot be reached', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))))
 
   await expect(collect()).rejects.toThrow('backend is not responding')
+})
+
+it('sends a question to the coach and passes on why it was refused', async () => {
+  const fetchStub = vi.fn(async () => new Response(JSON.stringify({ detail: 'This game has no such move.' }), { status: 404 }))
+  vi.stubGlobal('fetch', fetchStub)
+
+  const events = askCoach('game 1', { path: 'moves/99/explain', body: { side: 'black' } }, new AbortController().signal)
+
+  await expect(events.next()).rejects.toThrow('This game has no such move.')
+  expect(fetchStub).toHaveBeenCalledWith(
+    '/api/games/game%201/moves/99/explain',
+    expect.objectContaining({ method: 'POST', body: '{"side":"black"}' }),
+  )
 })

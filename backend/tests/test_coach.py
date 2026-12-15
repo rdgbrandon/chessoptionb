@@ -7,6 +7,7 @@ import pytest
 from sqlmodel import Session, select
 
 from app.coach.coach import Coach, Event
+from app.coach.factsheet import move_sheet
 from app.coach.providers.base import Message, Original, Provider, ProviderError, ToolCall, Usage
 from app.coach.tools import ToolBox
 from app.db import LLMCall, create_database
@@ -146,6 +147,25 @@ def test_the_prompt_speaks_about_the_student_and_carries_no_raw_pgn(database):
     assert "White's" not in question.content and "1. e4" not in question.content
 
 
+def test_an_ordinary_move_comes_without_half_a_comparison(database):
+    model = ScriptedModel(["You develop your knight."])
+    explain(model, database, move="5.Nf3")
+
+    question = model.requests[0][-1].content
+    assert "Your winning chances are" in question
+    assert '"best":' not in question
+
+
+def test_a_move_the_model_was_not_shown_counts_as_invented(database):
+    sheet = move_sheet(analyzed("rapid_594"), 9, True)
+    unseen = sheet["second_best"]["san"]
+    assert not any(unseen in point for point in sheet["key_points"])
+
+    events = explain(ScriptedModel([f"Also good was {unseen}."], ["You develop your knight."]), database, move="5.Nf3")
+
+    assert shown(events) == "You develop your knight."
+
+
 def test_a_brilliant_move_shows_what_happens_when_the_offer_is_accepted(database):
     game, engines = analyzed("century"), FakeEngines()
     model = ScriptedModel(["Be6 is strong."])
@@ -225,6 +245,26 @@ def test_a_question_about_another_move_of_the_game_gets_its_facts(database):
 
     assert shown(ask(model, database, "And why was 13. Nxe5 bad?", engines=engines)) == "Nxe5 was a mistake."
     assert engines.asked == []
+
+
+def test_chat_knows_the_key_moments_of_the_whole_game(database):
+    model = ScriptedModel(["Your worst move was 10. Nd5. It dropped your winning chances from 51% to 7%."])
+
+    events = ask(model, database, "What was my worst move?", move="5.Nf3")
+
+    assert "51% to 7%" in shown(events)
+    facts = model.requests[0][0].content
+    assert "10. Nd5 in the opening: your winning chances fell from 51% to 7%" in facts
+    assert facts.index('"10. Nd5", "played_by"') < facts.index('"10... exd4", "played_by"') < facts.index('"13. Nxe5", "played_by"')
+
+
+def test_chat_knows_what_is_in_danger_on_the_board(database):
+    model = ScriptedModel(["Your bishop on f4 is in danger."])
+
+    ask(model, database, "What is the threat?")
+
+    facts = model.requests[0][0].content
+    assert "Your bishop on f4 is in danger: your opponent's pawn on e5 can take it." in facts
 
 
 def test_an_impossible_move_in_the_question_is_named_as_such(database):

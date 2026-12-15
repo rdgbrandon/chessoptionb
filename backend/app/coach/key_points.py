@@ -9,7 +9,7 @@ from collections.abc import Iterator
 
 import chess
 
-from app.analysis.classify import GOOD_MARGIN, Classification
+from app.analysis.classify import GOOD_MARGIN, STRONG, Classification
 from app.analysis.motifs import find_motifs
 from app.analysis.material import PIECE_WORTH_NAMING, captured_value, exchange_gain, value_at
 from app.analysis.words import describe_move, purposes
@@ -17,7 +17,6 @@ from app.analysis.winprob import win_pct
 from app.coach.student_view import motif_in_words
 from app.engine.stockfish import Line
 
-STRONG = (Classification.BRILLIANT, Classification.GREAT)
 # Differences in winning chances below this, in percentage points, are not worth a sentence.
 CLEAR_DIFFERENCE = 2
 
@@ -148,7 +147,8 @@ def _why_it_works(
         moves = "on the next move" if reply.mate == -1 else f"in {-reply.mate} more moves"
         yield f"Whatever the answer is, {side}'s checkmate follows {moves}."
     elif change:
-        yield f"With best play from both sides, {san} {'wins' if change > 0 else 'gives up'} material worth {_pawns(change)}."
+        verb = "wins" if change > 0 else "gives up"
+        yield f"With best play from both sides, {san} {verb} material worth {_pawns(change)}."
     if reply.pv:
         yield from _best_reply(after, reply)
         if len(reply.pv) > 1:
@@ -168,20 +168,35 @@ def _why_it_works(
 
 def _compared_with_best(before: chess.Board, after: chess.Board, lines: list[Line], reply: Line) -> Iterator[str]:
     move, best = after.peek(), chess.Move.from_uci(lines[0].pv[0])
-    san = before.san(move)
+    san, side = before.san(move), _side(before.turn)
+    chance, best_chance = 100 - win_pct(reply), win_pct(lines[0])
     if before.legal_moves.count() == 1:
         yield f"{san} was the only legal move."
     elif move == best:
         yield f"{san} is the engine's first choice."
+    elif best_chance - chance < CLEAR_DIFFERENCE:
+        yield f"The engine likes {before.san(best)} about equally."
     else:
-        chance, best_chance = 100 - win_pct(reply), win_pct(lines[0])
-        if best_chance - chance < CLEAR_DIFFERENCE:
-            yield f"The engine likes {before.san(best)} about equally."
-        else:
-            yield (
-                f"The engine slightly prefers {before.san(best)}: {describe_move(before, best)}. "
-                f"{_side(before.turn)}'s winning chances would be {best_chance:.0f}% instead of {chance:.0f}%."
-            )
+        yield (
+            f"The engine slightly prefers {before.san(best)}: {describe_move(before, best)}. "
+            f"{side}'s winning chances would be {best_chance:.0f}% instead of {chance:.0f}%."
+        )
+        return
+    if not after.is_game_over():
+        yield f"{side}'s winning chances are {chance:.0f}% after {san}."
+
+
+def threats(board: chess.Board) -> list[str]:
+    """Which pieces could be won by taking them, for each side."""
+    found = []
+    for side in chess.COLORS:
+        loose = _loose_pieces(board, side)
+        for square in loose:
+            piece = f"{_side(side)}'s {_piece(board, square)} on {chess.square_name(square)}"
+            found.append(f"{piece} is in danger: {_taker(board, square)} can take it.")
+        if not loose:
+            found.append(f"None of {_side(side)}'s pieces can be won by simply taking it.")
+    return found
 
 
 def offered_captures(after: chess.Board, reply: Line) -> list[chess.Move]:

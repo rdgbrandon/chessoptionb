@@ -14,13 +14,12 @@ export default function GameSummary({ summary, onRetry, onSelect }: GameSummaryP
   return (
     <CoachBubble label="Game summary">
       <h2 className="mb-2 font-bold">Your game at a glance</h2>
-      <CoachAnswer answer={summary} onRetry={onRetry} />
       {summary.moments && (
-        <>
-          <h3 className="mt-4 mb-2 text-sm font-bold text-ink-muted">Key moments</h3>
+        <div className="mb-3">
           <KeyMoments moments={summary.moments} onSelect={onSelect} />
-        </>
+        </div>
       )}
+      <CoachAnswer answer={summary} onRetry={onRetry} />
     </CoachBubble>
   )
 }

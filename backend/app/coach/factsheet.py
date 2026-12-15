@@ -13,7 +13,7 @@ from app.analysis.lines import material_change, settled_line
 from app.analysis.motifs import find_motifs
 from app.analysis.phase import phase_of
 from app.analysis.review import GameReview, MoveReview, credit_played_moves, review_game
-from app.analysis.classify import BEST_MARGIN, GOOD_MARGIN, Classification
+from app.analysis.classify import BEST_MARGIN, ERRORS, GOOD_MARGIN, STRONG, Classification
 from app.analysis.sacrifice import is_sacrifice
 from app.analysis.winprob import move_accuracy, win_pct
 from app.analysis.words import describe_move, purposes
@@ -49,6 +49,11 @@ class AnalyzedGame:
     @cached_property
     def moves_san(self) -> list[str]:
         return [before.san(after.peek()) for before, after in zip(self.positions, self.positions[1:])]
+
+    def move_label(self, ply: int) -> str:
+        """For example "12. Nf3" or "12... Nf6"."""
+        before = self.positions[ply - 1]
+        return f"{before.fullmove_number}{'.' if before.turn == chess.WHITE else '...'} {self.moves_san[ply - 1]}"
 
     def rating(self, white: bool) -> int:
         return self.game.white_rating if white else self.game.black_rating
@@ -228,7 +233,7 @@ def game_sheet(game: AnalyzedGame, student_is_white: bool) -> dict:
         "key_moments": [_moment_facts(game, move, student_is_white) for move in moments],
         "patterns": _patterns(game, moments, student_is_white),
     }
-    errors = [move for move in moments if move.ep_loss >= GOOD_MARGIN]
+    errors = [move for move in moments if move.classification in ERRORS]
     if errors:
         worst = max(errors, key=lambda move: move.ep_loss)
         facts = next(facts for facts in sheet["key_moments"] if facts["ply"] == worst.ply)
@@ -240,7 +245,7 @@ def game_sheet(game: AnalyzedGame, student_is_white: bool) -> dict:
     if any(game.times[move.ply - 1].spent_s is not None for move in own):
         sheet["time_trouble"] = {
             "student_moves_with_under_10_percent_of_the_clock": len(trouble),
-            "of_which_errors": sum(move.ep_loss >= GOOD_MARGIN for move in trouble),
+            "of_which_errors": sum(move.classification in ERRORS for move in trouble),
         }
     return sheet
 
@@ -248,11 +253,10 @@ def game_sheet(game: AnalyzedGame, student_is_white: bool) -> dict:
 def _moment_facts(game: AnalyzedGame, reviewed: MoveReview, student_is_white: bool) -> dict:
     """A shorter fact sheet: several of these have to fit next to each other."""
     sheet = move_sheet(game, reviewed.ply, student_is_white)
-    dots = "." if sheet["side"] == "white" else "..."
     facts = {
         "ply": reviewed.ply,
         "side": sheet["side"],
-        "move": f"{sheet['move_number']}{dots} {sheet['played']['san']}",
+        "move": game.move_label(reviewed.ply),
         "san": sheet["played"]["san"],
         "classification": sheet["classification"],
         "phase": sheet["phase"],
@@ -265,9 +269,23 @@ def _moment_facts(game: AnalyzedGame, reviewed: MoveReview, student_is_white: bo
     return facts
 
 
+def notable_moves(game: AnalyzedGame, student_is_white: bool) -> list[dict]:
+    """Every strong move and error of both players, in game order and without details."""
+    return [
+        {
+            "ply": move.ply,
+            "move": game.move_label(move.ply),
+            "played_by": "student" if (move.ply % 2 == 1) == student_is_white else "opponent",
+            "classification": move.classification.label,
+        }
+        for move in game.review.moves
+        if move.classification in STRONG + ERRORS
+    ]
+
+
 def _patterns(game: AnalyzedGame, moments: list[MoveReview], student_is_white: bool) -> list[str]:
     """What several of the student's errors have in common."""
-    errors = [move for move in moments if move.ep_loss >= GOOD_MARGIN]
+    errors = [move for move in moments if move.classification in ERRORS]
     sheets = [move_sheet(game, move.ply, student_is_white) for move in errors]
     own = "white" if student_is_white else "black"
     ignored = [sheet["played"]["san"] for sheet in sheets if sheet["left_unsolved"]]
@@ -284,7 +302,9 @@ def _patterns(game: AnalyzedGame, moments: list[MoveReview], student_is_white: b
             f"{len(ignored)} of the {len(errors)} errors ({', '.join(ignored)}) ignored a piece that was already in danger"
         )
     if exposed:
-        patterns.append(f"{len(exposed)} of the {len(errors)} errors ({', '.join(exposed)}) put a piece where it could be taken")
+        patterns.append(
+            f"{len(exposed)} of the {len(errors)} errors ({', '.join(exposed)}) left a piece or pawn where it could be taken"
+        )
     if trouble:
         patterns.append(f"{len(trouble)} of the {len(errors)} errors ({', '.join(trouble)}) were made in time trouble")
     return patterns

@@ -6,7 +6,11 @@ from dataclasses import dataclass, field
 
 import chess
 
-SAN = re.compile(r"(?<![A-Za-z0-9])(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|(?:[a-h]x)?[a-h][1-8](?:=[QRBN])?|[O0]-[O0](?:-[O0])?)[+#]?(?![A-Za-z0-9])")
+SAN = re.compile(
+    r"(?<![A-Za-z0-9])"
+    r"(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|(?:[a-h]x)?[a-h][1-8](?:=[QRBN])?|[O0]-[O0](?:-[O0])?)[+#]?"
+    r"(?![A-Za-z0-9])"
+)
 UCI = re.compile(r"(?<![A-Za-z0-9])[a-h][1-8]-?[a-h][1-8][qrbn]?(?![A-Za-z0-9])")
 SQUARE = re.compile(r"(?<![A-Za-z0-9])[a-h][1-8](?![A-Za-z0-9])")
 # Squares inside motif names such as "white_knight_on_e5_hanging".
@@ -18,7 +22,9 @@ SPOKEN = re.compile(
     re.IGNORECASE,
 )
 # A bare square such as "e4" is a pawn move when the text treats it as one.
-MOVE_CUE = re.compile(r"(?:\d+\s*\.+|\b(?:play|played|playing|plays|push|pushing|pushed|move|moves|then|after|instead))\s*$", re.IGNORECASE)
+MOVE_CUE = re.compile(
+    r"(?:\d+\s*\.+|\b(?:play|played|playing|plays|push|pushing|pushed|move|moves|then|after|instead))\s*$", re.IGNORECASE
+)
 # The "13." or "13..." in front of a move.
 NUMBER_BEFORE = re.compile(r"(?<!\d)(\d{1,3})\s*(?:\.+|…)\s*$")
 # "on e5", "to e5": a square, not a move.
@@ -27,14 +33,16 @@ PIECE_LETTERS = {"king": "K", "queen": "Q", "rook": "R", "bishop": "B", "knight"
 
 # "the white pawn on f7" or "your queen on c3": a claim about what stands where.
 STANDS = re.compile(
-    r"\b(?:(white(?:['’]s)?|black(?:['’]s)?|your|(?:your|the) opponent['’]s)\s+)?(king|queen|rook|bishop|knight|pawn)\s+(?:on|at)\s+([a-h][1-8])\b", re.IGNORECASE
+    r"\b(?:(white(?:['’]s)?|black(?:['’]s)?|your|(?:your|the) opponent['’]s)\s+)?"
+    r"(king|queen|rook|bishop|knight|pawn)\s+(?:on|at)\s+([a-h][1-8])\b",
+    re.IGNORECASE,
 )
 # The same in facts written by code, plus where a described move ends up.
 MOTIF_PIECE = re.compile(r"(white|black)_(king|queen|rook|bishop|knight|pawn)_on_([a-h][1-8])")
 NAMED = re.compile(r"(White|Black)'s (king|queen|rook|bishop|knight|pawn) on ([a-h][1-8])")
 DESCRIBED = re.compile(
     r"(White|Black)'s (king|queen|rook|bishop|knight|pawn) on [a-h][1-8] "
-    r"(?:takes (?:White|Black)'s \w+ on|moves to) ([a-h][1-8])"
+    r"(?:takes (?:White|Black)'s \w+ on|moves to) ([a-h][1-8])(?: and becomes a (queen|rook|bishop|knight))?"
 )
 
 # Words that name a tactic or grade a move, and what a motif or fact must contain to allow them.
@@ -43,7 +51,10 @@ TACTICS = [
     (re.compile(r"\bpin(?:s|ned|ning)?\b", re.IGNORECASE), ("_pinned_", "is pinned")),
     (re.compile(r"\btrapp?(?:s|ed|ing)?\b", re.IGNORECASE), ("_trapped",)),
     (re.compile(r"\bback[- ]rank", re.IGNORECASE), ("_back_rank_", "back rank")),
-    (re.compile(r"\bhanging\b|\bundefended\b|\bunprotected\b", re.IGNORECASE), ("_hanging", "in danger", "can be taken", "can take it")),
+    (
+        re.compile(r"\bhanging\b|\bundefended\b|\bunprotected\b", re.IGNORECASE),
+        ("_hanging", "in danger", "can be taken", "can take it"),
+    ),
     (re.compile(r"\bskewer|\bdiscovered (?:attack|check)|\bdouble check", re.IGNORECASE), ()),
     (
         # Not "check that your pieces are safe", which is advice.
@@ -63,10 +74,15 @@ SPELLED_OUT = re.compile(r"\b[a-z-]+ percent\b", re.IGNORECASE)
 # Whose chances a sentence talks about. In the facts, a side is always named.
 CHANCES = re.compile(r"(White|Black)'s winning chances[^.%]*?(\d+)%(?: (?:to|instead of) (\d+)%)?")
 OWN_CHANCES = re.compile(
-    r"\byour (?:\w+ )?chances?\b|\b(?:gives?|giving|leaves?|leaving) you\b|\byou (?:still )?(?:have|had|keep|retain)\b",
+    r"\byour (?:\w+ )?chances?\b|\bchances?\b.*\bfor you\b"
+    r"|\b(?:gives?|giving|leaves?|leaving) you\b|\byou (?:still )?(?:have|had|keep|retain|reach|get)\b",
     re.IGNORECASE,
 )
-THEIR_CHANCES = re.compile(r"\bopponent['’]s (?:\w+ )?chances?\b", re.IGNORECASE)
+THEIR_CHANCES = re.compile(
+    r"\b(?:opponent['’]s|their) (?:\w+ )?chances?\b|\bchances?\b.*\bfor (?:them|your opponent)\b"
+    r"|\b(?:gives?|giving|leaves?|leaving) (?:them|your opponent)\b",
+    re.IGNORECASE,
+)
 # The student never sees the fact sheet, so the answer must not talk about it. And the coach is not one of the players.
 LEAKS = re.compile(
     r"\b(?:the|these) facts\b|\bkey points?\b|\b(?:is|are) (?:not )?listed\b|\bthe student\b|\b(?:my|mine)\b", re.IGNORECASE
@@ -105,7 +121,7 @@ class Grounding:
     # Winning chances by color.
     chances: dict[str, set[int]] = field(default_factory=lambda: {color: set() for color in chess.COLOR_NAMES})
     accuracies: set[int] = field(default_factory=set)
-    # In a game summary: the numbers that belong to each key moment, by its move.
+    # The numbers that belong to each key moment of the game, by its move.
     moments: dict[str, set[int]] = field(default_factory=dict)
     text: str = ""
 
@@ -136,14 +152,17 @@ class Grounding:
                 self.squares |= {facts[:2], facts[2:4]}
             else:
                 self.text += f" {facts}"
-                self.moves |= {normalize(match[0]) for match in moves_in(facts)}
+                # "moving the rook to d1" is as true as "Rd1".
+                self.add_moves([match[0] for match in moves_in(facts)])
                 self.squares |= set(ANY_SQUARE.findall(facts))
                 for color, *numbers in CHANCES.findall(facts):
                     for number in filter(None, numbers):
                         self._add_chance(color.lower(), float(number))
-                for pattern in (MOTIF_PIECE, NAMED, DESCRIBED):
+                for pattern in (MOTIF_PIECE, NAMED):
                     for color, piece, square in pattern.findall(facts):
                         self.pieces.add((color.lower(), piece, square))
+                for color, piece, square, promoted in DESCRIBED.findall(facts):
+                    self.pieces.add((color.lower(), promoted or piece, square))
 
     def _add_chance(self, side: str, value: float) -> None:
         for color in chess.COLOR_NAMES:
@@ -244,16 +263,17 @@ def _wrong_numbers(text: str, grounding: Grounding, earlier: str) -> Iterator[st
         own, theirs = OWN_CHANCES.search(sentence), THEIR_CHANCES.search(sentence)
         colors = [student] if own and not theirs else [opponent] if theirs and not own else chess.COLOR_NAMES
         allowed = set().union(*(grounding.chances[color] for color in colors))
-        if moves := _moments_in(sentence, grounding) or _moments_in(earlier, grounding)[-1:]:
-            allowed &= set().union(*(grounding.moments[move] for move in moves))
+        about = _moves_named(sentence) or _moves_named(earlier)[-1:]
+        if about and all(move in grounding.moments for move in about):
+            allowed &= set().union(*(grounding.moments[move] for move in about))
         for number in PERCENTAGE.findall(sentence):
             if round(float(number)) not in allowed | grounding.accuracies:
                 yield number
         earlier += sentence
 
 
-def _moments_in(text: str, grounding: Grounding) -> list[str]:
-    return [move for match in SAN.finditer(text) if (move := normalize(match[0])) in grounding.moments]
+def _moves_named(text: str) -> list[str]:
+    return [normalize(match[0]) for match in moves_in(text)]
 
 
 def _owners(owner: str | None, grounding: Grounding) -> list[str]:

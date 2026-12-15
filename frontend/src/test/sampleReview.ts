@@ -8,7 +8,7 @@ const NOTABLE: Record<number, [Classification, Partial<MoveReview>]> = {
   21: [
     'blunder',
     {
-      best: { san: 'Be2', uci: 'f1e2', line: ['f1e2', 'b8d7'] },
+      best: { san: 'Be2', uci: 'f1e2', line: ['f1e2', 'b6d7'] },
       good_moves: ['f1e2', 'c5a3'],
       continuation: ['b6a4', 'c5a3'],
       evaluation: { cp: -240, mate: null, win_pct: 29.2 },

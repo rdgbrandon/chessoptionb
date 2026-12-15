@@ -32,6 +32,11 @@ class Classification(StrEnum):
         return self.value.capitalize()
 
 
+STRONG = (Classification.BRILLIANT, Classification.GREAT)
+# A Book move can cost a little too, but it is not an error.
+ERRORS = (Classification.INACCURACY, Classification.MISTAKE, Classification.MISS, Classification.BLUNDER)
+
+
 @dataclass(frozen=True)
 class MoveFacts:
     """Everything the rules look at. Expected points (EP) run from 0 to 1, for the mover."""

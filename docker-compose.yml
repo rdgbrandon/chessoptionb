@@ -5,9 +5,13 @@ services:
       - path: .env
         required: false
     environment:
-      # Paths inside the container, whatever a local .env says.
+      # Paths and addresses inside the container, whatever a local .env says.
       STOCKFISH_PATH: /usr/games/stockfish
       DATABASE_PATH: /data/chess_coach.db
+      # Ollama on this computer, or the container below: both answer on this port.
+      OLLAMA_URL: http://host.docker.internal:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - data:/data
     ports:
@@ -26,10 +30,12 @@ services:
       backend:
         condition: service_healthy
 
-  # Optional local model: docker compose --profile ollama up
+  # Only if Ollama is not installed on this computer: docker compose --profile ollama up
   ollama:
     image: ollama/ollama
     profiles: ["ollama"]
+    ports:
+      - "11434:11434"
     volumes:
       - ollama:/root/.ollama
 

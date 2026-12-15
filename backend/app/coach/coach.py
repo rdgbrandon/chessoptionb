@@ -13,7 +13,8 @@ from sqlmodel import Session
 from app.analysis.classify import Classification
 from app.analysis.key_moments import key_moments
 from app.coach import prompts
-from app.coach.factsheet import AnalyzedGame, game_overview, game_sheet, moment, move_sheet
+from app.coach.factsheet import AnalyzedGame, game_sheet, moment, move_sheet, notable_moves
+from app.coach.key_points import threats
 from app.coach.providers.base import Message, Original, Provider, ProviderError, ToolCall, Usage
 from app.coach.student_view import student_view
 from app.coach.tools import TOOLS, ToolBox
@@ -79,7 +80,9 @@ class Coach:
                 Message("system", prompts.system_prompt(game.rating(student_is_white))),
                 Message("user", prompts.explain_move(sheet, classification, student_is_white)),
             ],
-            grounding=_grounding(game, sheet, student_is_white),
+            grounding=_grounding(
+                game, sheet, student_is_white, prompts.hidden_facts(classification) & (prompts.HIDDEN_MOVES | {"best"})
+            ),
             note_key=(game.game.id, ply, _side(student_is_white)),
         )
         async for event in self._answer(task):
@@ -105,30 +108,22 @@ class Coach:
         self, game: AnalyzedGame, ply: int, turns: list[ChatTurn], toolbox: ToolBox, student_is_white: bool
     ) -> AsyncIterator[Event]:
         current = move_sheet(game, ply, student_is_white) if ply else None
-        notable = [
-            {
-                "ply": move.ply,
-                "move": game.moves_san[move.ply - 1],
-                "move_number": (move.ply + 1) // 2,
-                "played_by": "student" if (move.ply % 2 == 1) == student_is_white else "opponent",
-                "classification": move.classification.label,
-            }
-            for move in sorted(game.review.moves, key=lambda move: (move.ply % 2 != student_is_white, -move.ep_loss))
-            if move.classification in prompts.STRONG | prompts.ERRORS
-        ]
-        overview = game_overview(game, student_is_white)
-        grounding = _grounding(game, {"current_move": current, "game": overview, "notable_moves": notable}, student_is_white)
+        overview = game_sheet(game, student_is_white)
+        notable = notable_moves(game, student_is_white)
+        board = game.positions[ply]
+        position = {"side_to_move": chess.COLOR_NAMES[board.turn], "threats": threats(board)}
+        facts = {"game": overview, "notable_moves": notable, "current_move": current, "position_on_the_board": position}
+        grounding = _grounding(game, facts, student_is_white)
         *earlier, question = turns[-CHAT_HISTORY - 1 :]
         lookups = await _lookups(game, ply, question.content, toolbox)
-        for lookup in lookups:
-            grounding.add_facts(lookup)
+        grounding.add_facts(_without(lookups, prompts.HIDDEN_MOVES))
 
         rules = prompts.system_prompt(game.rating(student_is_white))
         task = Task(
             kind="chat",
             prompt_version="COACH_CHAT_V1",
             messages=[
-                Message("system", f"{rules}\n\n{prompts.chat_context(current, overview, notable, student_is_white)}"),
+                Message("system", f"{rules}\n\n{prompts.chat_context(facts, student_is_white)}"),
                 *(Message(turn.role, turn.content) for turn in earlier),
                 Message("user", prompts.chat_question(question.content, lookups, student_is_white)),
             ],
@@ -222,7 +217,7 @@ class Coach:
                 yield Event("lookup", {"tool": call.name})
                 attempt.tool_calls += 1
                 result = await task.toolbox.run(call.name, call.args)
-                task.grounding.add_facts(result)
+                task.grounding.add_facts(_without(result, prompts.HIDDEN_MOVES))
                 shown = student_view(result, task.grounding.student_is_white, prompts.HIDDEN_IN_CHAT)
                 messages.append(Message("tool", json.dumps(shown, ensure_ascii=False), result_of=call))
 
@@ -308,12 +303,22 @@ def _is_legal(board: chess.Board, san: str) -> bool:
     return True
 
 
-def _grounding(game: AnalyzedGame, facts: dict | None, student_is_white: bool) -> Grounding:
+def _grounding(
+    game: AnalyzedGame, facts: dict, student_is_white: bool, hidden: frozenset[str] = prompts.HIDDEN_MOVES
+) -> Grounding:
+    """Everything in the facts may be said, except for the moves in the `hidden` ones."""
     grounding = Grounding(student_is_white)
     grounding.add_game_moves(game.moves_san)
-    if facts:
-        grounding.add_facts(facts)
+    grounding.add_facts(_without(facts, hidden))
     return grounding
+
+
+def _without(facts: object, hidden: frozenset[str]) -> object:
+    if isinstance(facts, dict):
+        return {key: _without(value, hidden) for key, value in facts.items() if key not in hidden}
+    if isinstance(facts, list):
+        return [_without(value, hidden) for value in facts]
+    return facts
 
 
 def _side(white: bool) -> str:

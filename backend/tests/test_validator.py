@@ -76,6 +76,10 @@ def test_winning_chances_belong_to_the_right_player():
     assert problems("Your opponent's winning chances rise to 93%.") == []
     assert problems("Your winning chances rise to 93%.") == ["93%"]
     assert problems("This gives you 93% winning chances.") == ["93%"]
+    assert problems("It offers a 93% chance to win for you.") == ["93%"]
+    assert problems("It leaves your opponent with a 7% chance to win.") == ["7%"]
+    assert problems("Their winning chances rise to 93%.") == []
+    assert problems("It leaves your opponent with 93% winning chances while you reach 7%.") == []
 
 
 def test_in_a_summary_numbers_belong_to_their_move():
@@ -105,6 +109,21 @@ def test_other_moves_of_the_game_need_their_number():
     assert problems("Your opponent answered 10... exd4.") == []
     assert problems("Better was Be2.") == ["Be2"], "played 13 moves later, which says nothing about this position"
     assert problems("Later, 22. Be2 was another error.") == ["Be2"]
+
+
+def test_a_move_in_a_fact_can_be_written_out_in_words():
+    facts = Grounding()
+    facts.add_facts({"key_points": ["The engine likes Rd1 about equally."]})
+    assert problems("The engine also likes moving your rook to d1.", facts) == []
+    assert problems("The engine thinks moving to d1 is about as good.", facts) == []
+    assert problems("The engine thinks moving to e1 is about as good.", facts) == ["e1"]
+
+
+def test_a_promoted_pawn_is_a_new_piece():
+    facts = Grounding(student_is_white=False)
+    facts.add_facts({"key_points": ["f1=Q: Black's pawn on f2 moves to f1 and becomes a queen."]})
+    assert problems("You now have a new piece, your queen on f1.", facts) == []
+    assert problems("Your rook on f1 is strong.", facts) == ["Your rook on f1"]
 
 
 def test_tool_results_extend_what_may_be_said():

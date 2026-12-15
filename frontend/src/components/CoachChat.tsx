@@ -27,8 +27,13 @@ export default function CoachChat({ chat, moves, currentPly, onAsk, isReady }: C
   const canAsk = isReady && !isAnswering
   const place = (ply: number) => (ply ? `after ${moveLabel(moves[ply - 1]!)}` : 'at the start')
 
-  useEffect(() => inputRef.current?.focus(), [])
-  useEffect(() => endRef.current?.scrollIntoView?.({ block: 'nearest' }), [chat])
+  useEffect(() => {
+    inputRef.current?.focus()
+  }, [])
+  // Braces matter: newer browsers return a promise here, which React would take for a clean-up function.
+  useEffect(() => {
+    endRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [chat])
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -45,7 +50,7 @@ export default function CoachChat({ chat, moves, currentPly, onAsk, isReady }: C
           <CoachBubble label="Coach">
             <p>
               {isReady
-                ? 'Ask me anything about this game. I check every answer against the engine.'
+                ? 'Ask me anything about this game. I check my answers against the engine.'
                 : 'I can answer as soon as the engine has analyzed the game.'}
             </p>
             {isReady && (
