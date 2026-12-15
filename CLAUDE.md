@@ -63,7 +63,8 @@ chess-coach/
 │   │   │   ├── motifs.py             # tactical motif detection (fork, pin, hanging piece...)
 │   │   │   ├── key_moments.py        # biggest swings in a game
 │   │   │   ├── profile.py            # cross-game player statistics
-│   │   │   └── player_model.py       # retroactive personalization (Section 11.5)
+│   │   │   ├── player_model.py       # retroactive personalization (Section 11.5)
+│   │   │   └── human_model.py        # Maia-3 prediction and square attributions (Section 12)
 │   │   ├── coach/
 │   │   │   ├── factsheet.py          # builds the JSON fact sheets given to the LLM
 │   │   │   ├── prompts.py            # all prompt templates live here, versioned
@@ -245,6 +246,11 @@ Do not add claude as a co-author
 - In the UI: an "Explain" button on each move, an auto-generated game summary with clickable key moments, and a chat panel that streams responses.
 - **Accepted when:** explanations name only verified moves (the validator logs 0 failures on 3 test games), and the summary cites real key moments.
 
+### M4b: "Why a human plays this" (Section 12)
+- Maia-3 predicts the move a player of the user's rating would make; Integrated Gradients shows which squares drove that prediction.
+- A heatmap toggle on the review board, shown beside the Stockfish best move, and a `human_model` block in the fact sheet.
+- **Accepted when:** on 3 test games, removing the top-ranked squares lowers Maia's probability for the played move more than removing random occupied squares does; the coach cites only squares from `human_model`; and the app still works fully with `MAIA_ENABLED=false`.
+
 ### M5: Player profile and study advice
 - `profile.py` across the last N games (default 50, configurable): results and accuracy by opening (ECO), by color and by time class; blunder rate by phase; mistakes made with under 10% of clock remaining; most frequent motifs in the player's own mistakes (for example, "left a piece hanging 14 times"); rating trend.
 - A Profile page with these charts plus an LLM study plan grounded in the numbers.
@@ -325,6 +331,8 @@ OPENAI_API_KEY=
 API_MODEL=
 OLLAMA_URL=http://ollama:11434
 OLLAMA_MODEL=qwen3:4b
+MAIA_ENABLED=false
+MAIA_MODEL=maia3-5m
 ```
 
 ## 10. Working rules for Claude Code
@@ -382,6 +390,35 @@ When a username is connected, the coach builds a model of the player from their 
 4. Fact sheet, including `player_history`.
 5. The user's question or the task.
 
+---
+
+## 12. Why a human plays a move (Maia and Integrated Gradients)
+
+### 12.1 Goal
+Show why a human would choose a move, beside why the engine prefers another. Maia is an open-source model trained to predict the move a human of a given rating would play. Integrated Gradients (IG) over its board input gives a heatmap of the squares that most drove the prediction. This gives the coach's "intent" guess a model-based source instead of only the LLM.
+
+Example: "Players around 1200 often choose Nxe5 here, drawn by the pawn on e5. The engine prefers Nxd4, which wins the knight on d4."
+
+### 12.2 Model (checked December 2026)
+- **Maia-3, 5M parameters** (`UofTCSSLab/Maia3-5M`, about 21 MB), the size its authors recommend for CPU use. Maia-2 points new projects to Maia-3.
+- Its input is 64 square tokens, each with 12 piece planes for the last 8 positions, plus both players' ratings. Attributions therefore map directly to squares.
+- The board is mirrored when black is to move. Mirror the attributions back before display.
+- Maia-3 learned from Lichess games. Lichess ratings usually run higher than Chess.com ratings, so convert the rating first and document the conversion.
+- **License:** the code is AGPL-3.0, so this repository must be released under a compatible license once M4b ships. The model card does not clearly state a license for the weights. Maia-2 (MIT) is the fallback.
+
+### 12.3 Attribution
+- Attribute the logit of the move **the player actually played**, not Maia's top move. Even the best Maia-3 model matches human moves only about 57% of the time.
+- Always report the probability of the played move at the player's rating. When it is very low, say the move is unusual for that level and do not present the heatmap as an explanation.
+- Baseline: the empty board. Sum attributions over piece planes and history for each square. With this baseline empty squares always score zero, so the heatmap covers occupied squares only.
+- Check completeness: the attributions must sum to the logit difference between the input and the baseline, within a small tolerance.
+- **BlurIG is a comparison only.** Blurring a one-hot board spreads pieces over several squares and creates positions that cannot exist. Compare it with IG using the deletion test from M4b and report the result in the README.
+
+### 12.4 Wording rules for the coach
+- The heatmap explains **Maia's prediction**, not the player's thoughts. Write "players at your level are often drawn to the pawn on e5", never "you played this because of the pawn on e5".
+- Reasons for the engine's move come only from the engine line and `motifs`. IG says nothing about Stockfish.
+- The fact sheet gains: `"human_model": {"rating_used": 1400, "played_prob": 0.31, "top_move": {"san": "Nxe5", "prob": 0.31}, "top_squares": ["e5", "f3"]}`.
+
+---
 
 Replicate this frontend to your fullest extent
 ![alt text](image.png)
