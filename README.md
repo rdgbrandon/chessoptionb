@@ -66,6 +66,8 @@ To use a hosted model instead, set `LLM_PROVIDER=api`, `API_VENDOR` (`anthropic`
 | `LLM_PROVIDER` | `api`, because Vercel cannot reach the Ollama on your computer |
 | `API_VENDOR` and its key | as described above. Keep the key in Vercel only. |
 
+Google Gemini works through the OpenAI option: set `API_VENDOR=openai`, `OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/`, `API_MODEL` (tested with `gemini-3.5-flash-lite`) and your Google key as `OPENAI_API_KEY`. Google's free tier may not be offered to users in the EEA, Switzerland and the UK, so a public site needs the paid tier or has to block the coach there.
+
 | Key | Action |
 |---|---|
 | Left / Right | Previous / next move |
@@ -143,7 +145,7 @@ The second attempts had other reasons. The larger model sometimes writes "my bis
 
 ### The coach
 
-- **A local model comes first.** The specification starts with a hosted model. This project uses a local one by default, so it runs without an account or costs, and your questions stay on your computer. The hosted providers are tested against simulated servers only, not yet against the real services.
+- **A local model comes first.** The specification starts with a hosted model. This project uses a local one by default, so it runs without an account or costs, and your questions stay on your computer. Of the hosted options, only Google Gemini has been tested against the real service; Anthropic and OpenAI only against simulated servers.
 - **Other moves of the game must be named with their number.** The specification allows any move of the game. That let "Qh5 was better" pass, just because Qh5 was played 20 moves later.
 - **Explanations cannot call tools.** Their fact sheet is complete, and small models call tools when they don't need to. Only the chat has them.
 - **Answers appear sentence by sentence,** not word by word, because only a whole sentence can be checked. If a retry is needed, the text starts over.

@@ -223,6 +223,21 @@ def test_openai_gets_tool_results_back():
     assert server.request["tool_choice"] == "none"
 
 
+def test_openai_returns_a_signed_tool_call_unchanged():
+    signature = {"google": {"thought_signature": "abc"}}
+    function = {"name": "look", "arguments": '{"ply": 3}'}
+    signed = {"id": "call-1", "type": "function", "function": function, "extra_content": signature}
+    server = Server(200, openai_chunks({"tool_calls": [{"index": 0, **signed}]}))
+
+    *_, original = collect(openai(server))
+    assert original == Original([signed])
+
+    question, _, result = AFTER_A_CALL[-3:]
+    turn = Message("assistant", "", tool_calls=(CALL,), original=original.content)
+    collect(openai(server), [question, turn, result])
+    assert server.request["messages"][1]["tool_calls"] == [signed]
+
+
 def test_openai_problems_are_explained():
     with pytest.raises(ProviderError, match="OPENAI_API_KEY"):
         collect(openai(Server(401, '{"error": {"message": "bad key"}}')))

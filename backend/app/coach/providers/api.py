@@ -109,6 +109,7 @@ class OpenAIProvider(Provider):
             request["tool_choice"] = "auto" if may_call else "none"
         # Tool calls arrive in pieces, keyed by their position.
         calls: dict[int, dict[str, str]] = {}
+        extras: dict[int, dict] = {}
         try:
             async with openai.AsyncOpenAI(api_key=self._api_key, http_client=self._http_client) as client:
                 async for chunk in await client.chat.completions.create(**request):
@@ -121,6 +122,7 @@ class OpenAIProvider(Provider):
                         yield delta.content
                     for piece in delta.tool_calls or []:
                         call = calls.setdefault(piece.index, {"id": "", "name": "", "args": ""})
+                        extras.setdefault(piece.index, {}).update(piece.model_extra or {})
                         call["id"] += piece.id or ""
                         call["name"] += piece.function.name or ""
                         call["args"] += piece.function.arguments or ""
@@ -134,6 +136,17 @@ class OpenAIProvider(Provider):
             raise ProviderError("OpenAI could not be reached. Check the internet connection.") from error
         for call in calls.values():
             yield ToolCall(call["name"], _arguments(call["args"]), call["id"])
+        if any(extras.values()):
+            # Gemini signs its tool calls and wants them back unchanged.
+            yield Original([
+                {
+                    "id": call["id"],
+                    "type": "function",
+                    "function": {"name": call["name"], "arguments": call["args"] or "{}"},
+                    **extras[index],
+                }
+                for index, call in calls.items()
+            ])
 
 
 def _arguments(text: str) -> dict:
@@ -147,7 +160,7 @@ def _arguments(text: str) -> dict:
 def _to_openai(message: Message) -> dict:
     result: dict = {"role": message.role, "content": message.content}
     if message.tool_calls:
-        result["tool_calls"] = [
+        result["tool_calls"] = message.original or [
             {"id": call.id, "type": "function", "function": {"name": call.name, "arguments": json.dumps(call.args)}}
             for call in message.tool_calls
         ]
