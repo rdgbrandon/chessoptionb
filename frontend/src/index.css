@@ -1,0 +1,17 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-page: #302e2b;
+  --color-panel: #262522;
+  --color-raised: #3a3936;
+  --color-raised-hover: #454441;
+  --color-ink: #f1f1ef;
+  --color-ink-muted: #c3c2c0;
+  --color-ink-faint: #94928f;
+  --color-accent: #81a558;
+  --color-accent-hover: #93b86a;
+}
+
+body {
+  @apply bg-page text-ink antialiased;
+}

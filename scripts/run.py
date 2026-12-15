@@ -1,0 +1,136 @@
+"""Cross-platform task runner behind `make dev` and `make test`.
+
+Windows usually has no `make`, so the logic lives here and the Makefile only
+calls it. Uses the standard library only, and runs on Python 3.8+ so it can go
+and find the 3.11+ interpreter the backend needs.
+"""
+
+import hashlib
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BACKEND = ROOT / "backend"
+FRONTEND = ROOT / "frontend"
+VENV = BACKEND / ".venv"
+WINDOWS = os.name == "nt"
+VENV_PYTHON = VENV / ("Scripts/python.exe" if WINDOWS else "bin/python")
+
+
+def find_python():
+    """Return a command for Python 3.11 or newer."""
+    candidates = [["python3.11"], ["python3.12"], ["python3.13"], ["python3"], ["python"]]
+    if WINDOWS:
+        candidates = [["py", "-3.11"], ["py", "-3.12"], ["py", "-3.13"]] + candidates
+    check = "import sys; sys.exit(sys.version_info < (3, 11))"
+    for command in [[sys.executable]] + candidates:
+        if not shutil.which(command[0]):
+            continue
+        if subprocess.run(command + ["-c", check], stderr=subprocess.DEVNULL).returncode == 0:
+            return command
+    sys.exit("Python 3.11 or newer is required for the backend.")
+
+
+def install_if_changed(stamp, sources, install):
+    """Run `install` only when the dependency files changed since the last run."""
+    digest = hashlib.sha256(b"".join(path.read_bytes() for path in sources)).hexdigest()
+    if stamp.exists() and stamp.read_text() == digest:
+        return
+    install()
+    stamp.write_text(digest)
+
+
+def setup():
+    npm = shutil.which("npm")
+    if not npm:
+        sys.exit("Node.js 22.12 or newer is required for the frontend.")
+
+    env_file = ROOT / ".env"
+    if not env_file.exists():
+        shutil.copy(str(ROOT / ".env.example"), str(env_file))
+        print("Created .env from .env.example", flush=True)
+
+    if not VENV_PYTHON.exists():
+        print("Creating backend/.venv", flush=True)
+        subprocess.check_call(find_python() + ["-m", "venv", str(VENV)])
+
+    def install_backend():
+        print("Installing backend dependencies", flush=True)
+        subprocess.check_call(
+            [str(VENV_PYTHON), "-m", "pip", "install", "-q", "--disable-pip-version-check",
+             "-r", str(BACKEND / "requirements-dev.txt")]
+        )
+
+    def install_frontend():
+        print("Installing frontend dependencies", flush=True)
+        subprocess.check_call([npm, "ci", "--no-fund", "--no-audit"], cwd=str(FRONTEND))
+
+    install_if_changed(
+        VENV / ".deps-stamp",
+        [BACKEND / "requirements.txt", BACKEND / "requirements-dev.txt"],
+        install_backend,
+    )
+    install_if_changed(
+        FRONTEND / "node_modules" / ".deps-stamp",
+        [FRONTEND / "package-lock.json"],
+        install_frontend,
+    )
+
+
+def start(command, cwd):
+    # A separate process group on POSIX lets stop() end reloader children too.
+    return subprocess.Popen(command, cwd=str(cwd), start_new_session=not WINDOWS)
+
+
+def stop(process):
+    if process.poll() is not None:
+        return
+    if WINDOWS:
+        subprocess.run(
+            ["taskkill", "/T", "/F", "/PID", str(process.pid)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    else:
+        os.killpg(process.pid, signal.SIGTERM)
+    process.wait()
+
+
+def dev():
+    setup()
+    # Run Vite through node directly: the npm shim would outlive us on Windows.
+    vite = FRONTEND / "node_modules" / "vite" / "bin" / "vite.js"
+    processes = [
+        start([str(VENV_PYTHON), "-m", "uvicorn", "app.main:app", "--reload",
+               "--reload-dir", "app", "--port", "8000"], BACKEND),
+        start([shutil.which("node"), str(vite)], FRONTEND),
+    ]
+    print("\nApp: http://localhost:5173   API: http://localhost:8000/docs   Ctrl+C stops both\n", flush=True)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        while all(process.poll() is None for process in processes):
+            time.sleep(0.5)
+        sys.exit("A service stopped; shutting down the other one.")
+    except KeyboardInterrupt:
+        pass
+    finally:
+        for process in processes:
+            stop(process)
+
+
+def test():
+    setup()
+    backend = subprocess.call([str(VENV_PYTHON), "-m", "pytest"], cwd=str(BACKEND))
+    frontend = subprocess.call([shutil.which("npm"), "test"], cwd=str(FRONTEND))
+    sys.exit(backend or frontend)
+
+
+if __name__ == "__main__":
+    commands = {"dev": dev, "test": test}
+    if len(sys.argv) != 2 or sys.argv[1] not in commands:
+        sys.exit("Usage: python scripts/run.py [dev|test]")
+    commands[sys.argv[1]]()

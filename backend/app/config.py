@@ -1,0 +1,34 @@
+"""Application settings, read from the environment or the repo-root .env file."""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=ENV_FILE, extra="ignore")
+
+    chesscom_user_agent: str = "chess-coach/0.1 (contact: you@example.com)"
+
+    stockfish_path: str = "/usr/games/stockfish"
+    engine_time_per_move: float = 0.25
+    engine_depth: int = 18
+    engine_multipv: int = 3
+    engine_pool_size: int = 2
+
+    llm_provider: Literal["api", "ollama"] = "api"
+    api_vendor: Literal["anthropic", "openai"] = "anthropic"
+    anthropic_api_key: str = ""
+    openai_api_key: str = ""
+    api_model: str = ""
+    ollama_url: str = "http://ollama:11434"
+    ollama_model: str = "qwen3:4b"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
