@@ -2,7 +2,7 @@ import { useState, type MouseEvent } from 'react'
 import type { GameReview } from '../api'
 import { CLASSIFICATIONS } from '../lib/classification'
 import { formatEvaluation } from '../lib/format'
-import type { GameMove } from '../lib/pgn'
+import { moveLabel, type GameMove } from '../lib/pgn'
 
 const WIDTH = 480
 const HEIGHT = 76
@@ -115,7 +115,7 @@ function GraphTooltip({ move, evaluation, label, position }: GraphTooltipProps) 
     >
       <strong>{evaluation}</strong>{' '}
       <span className="text-ink-muted">
-        {move ? `${move.moveNumber}${move.side === 'white' ? '.' : '…'} ${move.san} · ${label}` : 'Start'}
+        {move ? `${moveLabel(move)} · ${label}` : 'Start'}
       </span>
     </div>
   )

@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Annotated
 
@@ -15,10 +15,15 @@ from app.analysis.openings import book_positions
 from app.analysis.review import game_positions, review_game
 from app.chesscom.client import ChessComClient, ChessComError, user_agent
 from app.chesscom.games import recent_games
+from app.coach.coach import Coach, Event
+from app.coach.factsheet import AnalyzedGame
+from app.coach.providers import create_provider
+from app.coach.providers.base import Provider
+from app.coach.tools import ToolBox
 from app.config import Settings, get_settings
 from app.db import Game, create_database
 from app.engine.stockfish import EnginePool, EngineUnavailable
-from app.schemas import GameDetail, GameListItem, PlayerSummary
+from app.schemas import ChatRequest, GameDetail, GameListItem, PlayerSummary, StudentSide
 
 TIME_CLASSES = ("rapid", "blitz", "bullet", "daily")
 
@@ -33,6 +38,10 @@ def get_engines(request: Request) -> EnginePool:
     return request.app.state.engines
 
 
+def get_coach(request: Request) -> Coach:
+    return request.app.state.coach
+
+
 def get_session(request: Request):
     with Session(request.app.state.database) as session:
         yield session
@@ -40,6 +49,7 @@ def get_session(request: Request):
 
 Client = Annotated[ChessComClient, Depends(get_client)]
 Engines = Annotated[EnginePool, Depends(get_engines)]
+TheCoach = Annotated[Coach, Depends(get_coach)]
 Database = Annotated[Session, Depends(get_session)]
 
 
@@ -90,11 +100,7 @@ async def game_detail(game: ImportedGame) -> GameDetail:
 @api.post("/games/{game_id}/analyze")
 async def analyze(game: ImportedGame, engines: Engines) -> StreamingResponse:
     """Server-sent events: `progress` after each position, then one `review` or `error`."""
-    return StreamingResponse(
-        analysis_events(game.pgn, engines),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache"},
-    )
+    return event_stream(analysis_events(game.pgn, engines))
 
 
 async def analysis_events(pgn: str, engines: EnginePool) -> AsyncIterator[str]:
@@ -118,6 +124,67 @@ async def analysis_events(pgn: str, engines: EnginePool) -> AsyncIterator[str]:
     yield server_event("review", review_game(positions, lines).model_dump(mode="json"))
 
 
+@api.post("/games/{game_id}/moves/{ply}/explain")
+async def explain_move(
+    game: ImportedGame, ply: int, student: StudentSide, engines: Engines, coach: TheCoach
+) -> StreamingResponse:
+    """Server-sent events, see `coach_events`."""
+    if not 1 <= ply < len(game_positions(game.pgn)):
+        raise HTTPException(404, "This game has no such move.")
+
+    def answer(analyzed: AnalyzedGame) -> AsyncIterator[Event]:
+        return coach.explain(analyzed, ply, ToolBox(analyzed, engines, student.is_white), student.is_white)
+
+    return event_stream(coach_events(game, engines, answer))
+
+
+@api.post("/games/{game_id}/summary")
+async def summarize_game(
+    game: ImportedGame, student: StudentSide, engines: Engines, coach: TheCoach
+) -> StreamingResponse:
+    """Server-sent events: `moments` with the key moments, then as in `coach_events`."""
+    return event_stream(coach_events(game, engines, lambda analyzed: coach.summarize(analyzed, student.is_white)))
+
+
+@api.post("/games/{game_id}/chat")
+async def chat(game: ImportedGame, question: ChatRequest, engines: Engines, coach: TheCoach) -> StreamingResponse:
+    """Server-sent events, see `coach_events`."""
+    if question.turns[-1].role != "user":
+        raise HTTPException(422, "The last turn must be a question.")
+    if question.ply >= len(game_positions(game.pgn)):
+        raise HTTPException(404, "This game has no such move.")
+
+    def answer(analyzed: AnalyzedGame) -> AsyncIterator[Event]:
+        toolbox = ToolBox(analyzed, engines, question.is_white)
+        return coach.chat(analyzed, question.ply, question.turns, toolbox, question.is_white)
+
+    return event_stream(coach_events(game, engines, answer))
+
+
+async def coach_events(
+    game: Game, engines: EnginePool, answer: Callable[[AnalyzedGame], AsyncIterator[Event]]
+) -> AsyncIterator[str]:
+    """`text` adds a verified sentence, `reset` discards the text so far, `lookup` names an engine tool in use.
+
+    Ends with `done` or `error`.
+    """
+    positions = game_positions(game.pgn)
+    lines = [[] for _ in positions]
+    try:
+        # Answered from the cache: the review page has analyzed the game already.
+        async for index, result in engines.analyse_game(positions):
+            lines[index] = result
+        await asyncio.to_thread(book_positions)
+        async for event in answer(AnalyzedGame.build(game, positions, lines)):
+            yield server_event(event.name, event.data)
+    except EngineUnavailable as error:
+        yield server_event("error", {"detail": str(error)})
+
+
+def event_stream(events: AsyncIterator[str]) -> StreamingResponse:
+    return StreamingResponse(events, media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
 def server_event(name: str, data: object) -> str:
     return f"event: {name}\ndata: {json.dumps(data)}\n\n"
 
@@ -126,8 +193,10 @@ async def chesscom_error(_: Request, error: ChessComError) -> JSONResponse:
     return JSONResponse({"detail": str(error)}, status_code=error.status_code)
 
 
-def create_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
-    """Build the app. Tests pass a transport that stands in for Chess.com."""
+def create_app(
+    settings: Settings, transport: httpx.AsyncBaseTransport | None = None, provider: Provider | None = None
+) -> FastAPI:
+    """Build the app. Tests pass stand-ins for Chess.com and for the language model."""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -140,11 +209,12 @@ def create_app(settings: Settings, transport: httpx.AsyncBaseTransport | None = 
         ) as http:
             app.state.chesscom = ChessComClient(http, app.state.database)
             app.state.engines = EnginePool(settings, app.state.database)
+            app.state.coach = Coach(provider or create_provider(settings), app.state.database)
             yield
             await app.state.engines.close()
         app.state.database.dispose()
 
-    app = FastAPI(title="Chess Coach API", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="Chess Coach API", version="0.4.0", lifespan=lifespan)
     app.include_router(api)
     app.add_exception_handler(ChessComError, chesscom_error)
     return app

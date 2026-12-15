@@ -77,6 +77,17 @@ def test_best_move_is_given_for_the_position_before_the_move():
         assert chess.Move.from_uci(reviewed.best.uci) in before.legal_moves
 
 
+def test_lines_can_be_played_on_the_board():
+    positions, game = review("rapid_594")
+    for before, after, reviewed in zip(positions, positions[1:], game.moves):
+        assert reviewed.best.line[0] == reviewed.best.uci == reviewed.good_moves[0]
+        for start, line in ((before, reviewed.best.line), (after, reviewed.continuation)):
+            board = start.copy()
+            for uci in line:
+                board.push(board.parse_uci(uci))
+    assert game.moves[18].continuation[0] == "f6d5", "10.Nd5 Nxd5"
+
+
 def test_a_move_the_engine_found_only_afterwards_becomes_the_best_move():
     positions = game_positions("1. e4 e5 2. Nf3 *")
     level = [Line(cp=20, pv=["g1f3"])]

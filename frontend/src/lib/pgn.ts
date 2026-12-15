@@ -56,6 +56,35 @@ export function parseGame(pgn: string): ParsedGame {
   }
 }
 
+export interface LineMove {
+  san: string
+  from: string
+  to: string
+  fenAfter: string
+}
+
+/** The moves of an engine line, given in UCI notation, with the position after each. */
+export function playLine(fen: string, line: string[]): LineMove[] {
+  const chess = new Chess(fen)
+  return line.map((uci) => {
+    const { san, from, to, after } = chess.move(uci)
+    return { san, from, to, fenAfter: after }
+  })
+}
+
+/** The move from one square to another, or null if it is not legal. A pawn becomes a queen. */
+export function findMove(fen: string, from: string, to: string): (LineMove & { uci: string }) | null {
+  const move = new Chess(fen)
+    .moves({ verbose: true })
+    .find((legal) => legal.from === from && legal.to === to && (!legal.promotion || legal.promotion === 'q'))
+  return move ? { san: move.san, from, to, uci: move.lan, fenAfter: move.after } : null
+}
+
+/** "12. Nf3" or "12… Nf6". */
+export function moveLabel({ moveNumber, side, san }: Pick<GameMove, 'moveNumber' | 'side' | 'san'>): string {
+  return `${moveNumber}${side === 'white' ? '.' : '…'} ${san}`
+}
+
 /** The side `username` played, so the board can face them. Defaults to white. */
 export function sideOf(game: ParsedGame, username: string): Side {
   return game.black.name.toLowerCase() === username.toLowerCase() ? 'black' : 'white'

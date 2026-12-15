@@ -27,6 +27,10 @@ class Classification(StrEnum):
     MISS = "miss"
     BLUNDER = "blunder"
 
+    @property
+    def label(self) -> str:
+        return self.value.capitalize()
+
 
 @dataclass(frozen=True)
 class MoveFacts:

@@ -12,6 +12,8 @@ interface MoveListProps {
   reviews?: MoveReview[]
   /** Shown below the row of the current move. */
   detail?: ReactNode
+  /** Shown above the first move. */
+  intro?: ReactNode
 }
 
 interface Row {
@@ -33,27 +35,30 @@ function toRows(moves: GameMove[]): Row[] {
   return rows
 }
 
-export default function MoveList({ moves, currentPly, onSelect, reviews, detail }: MoveListProps) {
-  const listRef = useRef<HTMLOListElement>(null)
+/** Scroll the list, never the page, until the row is visible. A row that does not fit starts at the top. */
+function reveal(list: HTMLElement, row: HTMLElement) {
+  const top = row.offsetTop - list.offsetTop
+  const bottom = top + row.offsetHeight
+  if (top < list.scrollTop || row.offsetHeight > list.clientHeight) list.scrollTop = top
+  else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight
+}
 
-  const hasDetail = Boolean(detail)
+export default function MoveList({ moves, currentPly, onSelect, reviews, detail, intro }: MoveListProps) {
+  const listRef = useRef<HTMLDivElement>(null)
 
-  // Keep the current move and its detail visible by scrolling the list only, never the page.
+  // Keep the current move and its detail visible, also while the coach's explanation grows.
   useEffect(() => {
     const list = listRef.current
     if (!list) return
-    const row = list.querySelector('[aria-current]')?.closest('li')
+    const row = list.querySelector('ol [aria-current]')?.closest<HTMLElement>('[data-row]')
     if (!row) {
       list.scrollTop = 0
       return
     }
-    const top = row.offsetTop - list.offsetTop
-    if (top < list.scrollTop) {
-      list.scrollTop = top
-    } else if (top + row.offsetHeight > list.scrollTop + list.clientHeight) {
-      list.scrollTop = top + row.offsetHeight - list.clientHeight
-    }
-  }, [currentPly, hasDetail])
+    const observer = new ResizeObserver(() => reveal(list, row))
+    observer.observe(row)
+    return () => observer.disconnect()
+  }, [currentPly])
 
   function cell(move: GameMove | undefined) {
     if (!move) return <span />
@@ -79,22 +84,25 @@ export default function MoveList({ moves, currentPly, onSelect, reviews, detail 
   }
 
   return (
-    <ol ref={listRef} aria-label="Moves" className="min-h-0 flex-1 overflow-y-auto text-[15px]">
-      {toRows(moves).map((row) => {
-        const isCurrentRow = row.white?.ply === currentPly || row.black?.ply === currentPly
-        return (
-          <li key={row.moveNumber} className="even:bg-white/[0.025]">
-            <div
-              className={`grid grid-cols-[2.75rem_8.5rem_1fr] items-center px-3 py-[5px] ${isCurrentRow ? 'bg-raised/70' : ''}`}
-            >
-              <span className="font-semibold text-ink-faint">{row.moveNumber}.</span>
-              {cell(row.white)}
-              {cell(row.black)}
-            </div>
-            {isCurrentRow && detail}
-          </li>
-        )
-      })}
-    </ol>
+    <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto text-[15px]">
+      {intro}
+      <ol aria-label="Moves">
+        {toRows(moves).map((row) => {
+          const isCurrentRow = row.white?.ply === currentPly || row.black?.ply === currentPly
+          return (
+            <li key={row.moveNumber} data-row className="even:bg-white/[0.025]">
+              <div
+                className={`grid grid-cols-[2.75rem_8.5rem_1fr] items-center px-3 py-[5px] ${isCurrentRow ? 'bg-raised/70' : ''}`}
+              >
+                <span className="font-semibold text-ink-faint">{row.moveNumber}.</span>
+                {cell(row.white)}
+                {cell(row.black)}
+              </div>
+              {isCurrentRow && detail}
+            </li>
+          )
+        })}
+      </ol>
+    </div>
   )
 }

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Chessboard } from 'react-chessboard'
 import type { Classification } from '../api'
 import { CLASSIFICATIONS } from '../lib/classification'
@@ -9,6 +10,7 @@ const LIGHT = '#edeed6'
 const DARK = '#7b955e'
 const LAST_MOVE = '#ffee46'
 const BEST_MOVE = '#4d8a1f'
+const SELECTED = '#8ab8e3'
 
 interface BoardProps {
   fen: string
@@ -18,15 +20,28 @@ interface BoardProps {
   classification?: Classification
   /** The move to recommend with an arrow, in UCI notation. */
   bestMove?: string
+  /** Lets the user move a piece, by dragging it or by clicking two squares. Returns whether the move is legal. */
+  onMove?: (from: string, to: string) => boolean
 }
 
 const notation = { fontSize: 'clamp(10px, 1.5vw, 16px)', fontWeight: 600 }
 
-/** Read-only board showing one position. */
-export default function Board({ fen, orientation, lastMove, classification, bestMove }: BoardProps) {
+/** Board showing one position. Read-only unless `onMove` is given. */
+export default function Board({ fen, orientation, lastMove, classification, bestMove, onMove }: BoardProps) {
+  const [selected, setSelected] = useState<string | null>(null)
   const color = classification ? CLASSIFICATIONS[classification].color : LAST_MOVE
   // An inset shadow tints the square without replacing its own color.
-  const highlight = { boxShadow: `inset 0 0 0 100px ${color}80` }
+  const tint = (squareColor: string) => ({ boxShadow: `inset 0 0 0 100px ${squareColor}80` })
+  const squareStyles = {
+    ...(lastMove && { [lastMove.from]: tint(color), [lastMove.to]: tint(color) }),
+    ...(onMove && selected && { [selected]: tint(SELECTED) }),
+  }
+
+  function clickSquare(square: string, hasPiece: boolean) {
+    if (!onMove) return
+    const moved = selected !== null && onMove(selected, square)
+    setSelected(moved || selected === square || !hasPiece ? null : square)
+  }
 
   return (
     <div className="relative" data-testid="board" data-fen={fen} data-orientation={orientation} data-best-move={bestMove}>
@@ -36,7 +51,12 @@ export default function Board({ fen, orientation, lastMove, classification, best
           position: fen,
           boardOrientation: orientation,
           pieces,
-          allowDragging: false,
+          allowDragging: Boolean(onMove),
+          onPieceDrop: ({ sourceSquare, targetSquare }) => {
+            setSelected(null)
+            return Boolean(targetSquare && onMove?.(sourceSquare, targetSquare))
+          },
+          onSquareClick: ({ piece, square }) => clickSquare(square, piece !== null),
           allowDrawingArrows: false,
           animationDurationInMs: 180,
           arrows: bestMove
@@ -49,7 +69,7 @@ export default function Board({ fen, orientation, lastMove, classification, best
           darkSquareNotationStyle: { color: LIGHT },
           numericNotationStyle: { ...notation, position: 'absolute', top: '4%', left: '6%' },
           alphaNotationStyle: { ...notation, position: 'absolute', bottom: '2%', right: '6%' },
-          squareStyles: lastMove ? { [lastMove.from]: highlight, [lastMove.to]: highlight } : {},
+          squareStyles,
         }}
       />
       {lastMove && classification && (

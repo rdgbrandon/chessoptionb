@@ -32,6 +32,7 @@ export default function GameReview() {
 
   return (
     <GameViewer
+      gameId={gameId}
       pgn={game.pgn}
       username={username}
       analysis={analysis.state}

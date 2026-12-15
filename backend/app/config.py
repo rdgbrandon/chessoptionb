@@ -27,13 +27,13 @@ class Settings(BaseSettings):
     engine_multipv: int = 3
     engine_pool_size: int = 2
 
-    llm_provider: Literal["api", "ollama"] = "api"
+    llm_provider: Literal["api", "ollama"] = "ollama"
     api_vendor: Literal["anthropic", "openai"] = "anthropic"
     anthropic_api_key: str = ""
     openai_api_key: str = ""
     api_model: str = ""
-    ollama_url: str = "http://ollama:11434"
-    ollama_model: str = "qwen3:4b"
+    ollama_url: str = "http://localhost:11434"
+    ollama_model: str = "qwen3:4b-instruct"
 
     @property
     def database_file(self) -> Path:

@@ -9,6 +9,7 @@ import chess.pgn
 from pydantic import BaseModel
 
 from app.analysis.classify import BEST_MARGIN, Classification, MoveFacts, classify
+from app.analysis.lines import settled_line
 from app.analysis.material import captured_value
 from app.analysis.openings import is_book
 from app.analysis.sacrifice import is_sacrifice, offers_piece
@@ -27,6 +28,8 @@ class Evaluation(BaseModel):
 class BestMove(BaseModel):
     san: str
     uci: str
+    # The engine's line in UCI notation, starting with this move.
+    line: list[str]
 
 
 class MoveReview(BaseModel):
@@ -35,6 +38,10 @@ class MoveReview(BaseModel):
     evaluation: Evaluation
     ep_loss: float
     best: BestMove
+    # Moves in UCI notation that are practically as good as the best one.
+    good_moves: list[str]
+    # The engine's best play for both sides after the played move.
+    continuation: list[str]
 
 
 class GameReview(BaseModel):
@@ -67,14 +74,22 @@ def review_game(positions: Sequence[chess.Board], lines: Sequence[list[Line]]) -
         classification = classify(facts)
         if classification != Classification.FORCED:
             accuracies[before.turn].append(move_accuracy(100 * facts.ep_loss))
-        best = chess.Move.from_uci(lines[ply - 1][0].pv[0])
+        choices, reply = lines[ply - 1], lines[ply][0]
+        best = chess.Move.from_uci(choices[0].pv[0])
+        played = Line(cp=reply.cp, mate=reply.mate, pv=[after.peek().uci(), *reply.pv])
         moves.append(
             MoveReview(
                 ply=ply,
                 classification=classification,
-                evaluation=evaluate(after, lines[ply][0]),
+                evaluation=evaluate(after, reply),
                 ep_loss=facts.ep_loss,
-                best=BestMove(san=before.san(best), uci=best.uci()),
+                best=BestMove(
+                    san=before.san(best), uci=best.uci(), line=[move.uci() for move in settled_line(before, choices[0])]
+                ),
+                good_moves=[
+                    choice.pv[0] for choice in choices if win_pct(choices[0]) - win_pct(choice) <= 100 * BEST_MARGIN
+                ],
+                continuation=[move.uci() for move in settled_line(before, played)[1:]],
             )
         )
 

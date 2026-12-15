@@ -1,0 +1,337 @@
+"""Turns facts into an answer: runs the model and its tools, and lets only verified sentences through."""
+
+import json
+import re
+import time
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+
+import chess
+from sqlalchemy import Engine
+from sqlmodel import Session
+
+from app.analysis.classify import Classification
+from app.analysis.key_moments import key_moments
+from app.coach import prompts
+from app.coach.factsheet import AnalyzedGame, game_overview, game_sheet, moment, move_sheet
+from app.coach.providers.base import Message, Original, Provider, ProviderError, ToolCall, Usage
+from app.coach.student_view import student_view
+from app.coach.tools import TOOLS, ToolBox
+from app.coach.validator import SQUARE, Check, Grounding, check, move_number, moves_in, normalize, sentences
+from app.db import CoachNote, LLMCall
+from app.schemas import ChatTurn
+
+MAX_TOOL_ROUNDS = 3
+# Earlier chat turns sent along with a question.
+CHAT_HISTORY = 6
+MAX_LOOKUPS = 2
+NO_VERIFIED_ANSWER = "The coach could not give an answer that matches the engine's facts. Try again."
+
+
+@dataclass(frozen=True)
+class Event:
+    """One server-sent event: `moments`, `text`, `reset`, `lookup`, `done` or `error`."""
+
+    name: str
+    data: dict | list = field(default_factory=dict)
+
+
+@dataclass
+class Task:
+    """One question for the model, with everything that may be said in the answer."""
+
+    kind: str
+    prompt_version: str
+    messages: list[Message]
+    grounding: Grounding
+    toolbox: ToolBox | None = None
+    # Where to keep the answer, for tasks whose answer does not change.
+    note_key: tuple[str, int, str] | None = None
+
+
+@dataclass
+class _Attempt:
+    number: int
+    started: float = field(default_factory=time.perf_counter)
+    text: str = ""
+    result: Check = field(default_factory=Check)
+    dropped: int = 0
+    tool_calls: int = 0
+    usage: Usage = Usage()
+
+
+class Coach:
+    def __init__(self, provider: Provider, database: Engine):
+        self._provider = provider
+        self._database = database
+
+    async def explain(
+        self, game: AnalyzedGame, ply: int, toolbox: ToolBox, student_is_white: bool
+    ) -> AsyncIterator[Event]:
+        sheet = move_sheet(game, ply, student_is_white)
+        classification = game.review.moves[ply - 1].classification
+        if classification == Classification.BRILLIANT:
+            sheet["if_accepted"] = await toolbox.accepted_offers(ply)
+        task = Task(
+            kind="explain",
+            prompt_version="EXPLAIN_MOVE_V1",
+            messages=[
+                Message("system", prompts.system_prompt(game.rating(student_is_white))),
+                Message("user", prompts.explain_move(sheet, classification, student_is_white)),
+            ],
+            grounding=_grounding(game, sheet, student_is_white),
+            note_key=(game.game.id, ply, _side(student_is_white)),
+        )
+        async for event in self._answer(task):
+            yield event
+
+    async def summarize(self, game: AnalyzedGame, student_is_white: bool) -> AsyncIterator[Event]:
+        yield Event("moments", [moment(game, move) for move in key_moments(game.review, student_is_white)])
+        sheet = game_sheet(game, student_is_white)
+        task = Task(
+            kind="summary",
+            prompt_version="GAME_SUMMARY_V1",
+            messages=[
+                Message("system", prompts.system_prompt(game.rating(student_is_white))),
+                Message("user", prompts.game_summary(sheet, student_is_white)),
+            ],
+            grounding=_grounding(game, sheet, student_is_white),
+            note_key=(game.game.id, 0, _side(student_is_white)),
+        )
+        async for event in self._answer(task):
+            yield event
+
+    async def chat(
+        self, game: AnalyzedGame, ply: int, turns: list[ChatTurn], toolbox: ToolBox, student_is_white: bool
+    ) -> AsyncIterator[Event]:
+        current = move_sheet(game, ply, student_is_white) if ply else None
+        notable = [
+            {
+                "ply": move.ply,
+                "move": game.moves_san[move.ply - 1],
+                "move_number": (move.ply + 1) // 2,
+                "played_by": "student" if (move.ply % 2 == 1) == student_is_white else "opponent",
+                "classification": move.classification.label,
+            }
+            for move in sorted(game.review.moves, key=lambda move: (move.ply % 2 != student_is_white, -move.ep_loss))
+            if move.classification in prompts.STRONG | prompts.ERRORS
+        ]
+        overview = game_overview(game, student_is_white)
+        grounding = _grounding(game, {"current_move": current, "game": overview, "notable_moves": notable}, student_is_white)
+        *earlier, question = turns[-CHAT_HISTORY - 1 :]
+        lookups = await _lookups(game, ply, question.content, toolbox)
+        for lookup in lookups:
+            grounding.add_facts(lookup)
+
+        rules = prompts.system_prompt(game.rating(student_is_white))
+        task = Task(
+            kind="chat",
+            prompt_version="COACH_CHAT_V1",
+            messages=[
+                Message("system", f"{rules}\n\n{prompts.chat_context(current, overview, notable, student_is_white)}"),
+                *(Message(turn.role, turn.content) for turn in earlier),
+                Message("user", prompts.chat_question(question.content, lookups, student_is_white)),
+            ],
+            grounding=grounding,
+            toolbox=toolbox,
+        )
+        async for event in self._answer(task):
+            yield event
+
+    async def _answer(self, task: Task) -> AsyncIterator[Event]:
+        if note := self._load_note(task):
+            yield Event("text", {"text": note})
+            yield Event("done")
+            return
+        try:
+            async for event in self._verified(task):
+                yield event
+        except ProviderError as error:
+            yield Event("error", {"detail": str(error)})
+
+    async def _verified(self, task: Task) -> AsyncIterator[Event]:
+        """Stream sentences that pass the check. After a failure, ask once more; then drop what still fails."""
+        note = ""
+        for number in (1, 2):
+            # A second attempt starts over with a note. Replying to the draft makes small models discuss the note.
+            *context, question = task.messages
+            messages = [*context, Message(question.role, question.content + note)]
+            attempt = _Attempt(number)
+            shown = ""
+            async for part in self._generate(messages, task, attempt):
+                if isinstance(part, Event):
+                    if shown:
+                        yield Event("reset")
+                        shown = ""
+                    yield part
+                    continue
+                result = check(part, task.grounding, earlier=attempt.text)
+                attempt.result.merge(result)
+                attempt.text += part
+                if not result.passed and number == 2:
+                    attempt.dropped += 1
+                elif attempt.result.passed or number == 2:
+                    shown += part
+                    yield Event("text", {"text": part})
+            self._log(task, attempt)
+
+            if attempt.result.passed or number == 2:
+                if shown.strip():
+                    self._save_note(task, shown.strip())
+                    yield Event("done")
+                else:
+                    yield Event("error", {"detail": NO_VERIFIED_ANSWER})
+                return
+            if shown:
+                yield Event("reset")
+            problems = attempt.result.unverified_moves + attempt.result.unverified_claims
+            note = f"\n\n{prompts.correction(problems)}"
+
+    async def _generate(self, messages: list[Message], task: Task, attempt: _Attempt) -> AsyncIterator[str | Event]:
+        """Stream one answer sentence by sentence. Tool calls run in between and extend `messages`."""
+        for round_number in range(MAX_TOOL_ROUNDS + 1):
+            can_call = task.toolbox is not None and round_number < MAX_TOOL_ROUNDS
+            pending, calls, original = "", [], None
+            async for part in self._provider.chat(messages, TOOLS if task.toolbox else (), may_call=can_call):
+                if isinstance(part, Usage):
+                    attempt.usage = Usage(
+                        attempt.usage.prompt_tokens + part.prompt_tokens,
+                        attempt.usage.completion_tokens + part.completion_tokens,
+                    )
+                elif isinstance(part, ToolCall):
+                    calls.append(part)
+                elif isinstance(part, Original):
+                    original = part.content
+                else:
+                    pending += part
+                    if _may_be_tool_call(pending):
+                        continue
+                    *complete, pending = sentences(pending) or [""]
+                    for sentence in complete:
+                        yield sentence
+
+            if can_call and not calls and (call := _tool_call_in_text(pending)):
+                calls, pending = [call], ""
+            if not calls or not can_call:
+                if pending.strip() and not _may_be_tool_call(pending):
+                    yield pending
+                return
+
+            messages.append(Message("assistant", "", tool_calls=tuple(calls), original=original))
+            for call in calls:
+                yield Event("lookup", {"tool": call.name})
+                attempt.tool_calls += 1
+                result = await task.toolbox.run(call.name, call.args)
+                task.grounding.add_facts(result)
+                shown = student_view(result, task.grounding.student_is_white, prompts.HIDDEN_IN_CHAT)
+                messages.append(Message("tool", json.dumps(shown, ensure_ascii=False), result_of=call))
+
+    def _log(self, task: Task, attempt: _Attempt) -> None:
+        result = attempt.result
+        with Session(self._database) as session:
+            session.add(
+                LLMCall(
+                    kind=task.kind,
+                    prompt_version=task.prompt_version,
+                    provider=self._provider.name,
+                    model=self._provider.model,
+                    attempt=attempt.number,
+                    prompt_tokens=attempt.usage.prompt_tokens,
+                    completion_tokens=attempt.usage.completion_tokens,
+                    latency_ms=round(1000 * (time.perf_counter() - attempt.started)),
+                    tool_calls=attempt.tool_calls,
+                    moves_mentioned=result.mentioned,
+                    moves_unverified=len(result.unverified_moves),
+                    hallucinated_move_rate=len(result.unverified_moves) / result.mentioned if result.mentioned else 0.0,
+                    problems=json.dumps(result.unverified_moves + result.unverified_claims),
+                    dropped_sentences=attempt.dropped,
+                    answer=attempt.text,
+                )
+            )
+            session.commit()
+
+    def _note_id(self, task: Task) -> dict | None:
+        if not task.note_key:
+            return None
+        game_id, ply, side = task.note_key
+        return {
+            "game_id": game_id,
+            "ply": ply,
+            "side": side,
+            "prompt_version": task.prompt_version,
+            "model": self._provider.model,
+        }
+
+    def _load_note(self, task: Task) -> str | None:
+        if not (key := self._note_id(task)):
+            return None
+        with Session(self._database) as session:
+            note = session.get(CoachNote, key)
+            return note.text if note else None
+
+    def _save_note(self, task: Task, text: str) -> None:
+        if key := self._note_id(task):
+            with Session(self._database) as session:
+                session.merge(CoachNote(**key, text=text))
+                session.commit()
+
+
+async def _lookups(game: AnalyzedGame, ply: int, question: str, toolbox: ToolBox) -> list[dict]:
+    """Facts about the moves that the student asks about, so that a small model need not think of looking them up."""
+    asked = {}
+    for match in moves_in(question):
+        asked.setdefault(match[0], move_number(question, match))
+    found = []
+    for san, number in list(asked.items())[:MAX_LOOKUPS]:
+        played = [
+            index for index, move in enumerate(game.moves_san, start=1)
+            if normalize(move) == normalize(san) and number in (None, (index + 1) // 2)
+        ]
+        if ply in played:
+            continue  # The facts about the current move are there already.
+        board = next((board for board in game.positions[max(ply - 1, 0) : ply + 1] if _is_legal(board, san)), None)
+        if played and (number or not board):
+            nearest = min(played, key=lambda index: abs(index - ply))
+            found.append(move_sheet(game, nearest, toolbox.student_is_white))
+        elif board:
+            found.append({"fen": board.fen(), **await toolbox.line(board.copy(), [san])})
+        elif not SQUARE.fullmatch(san):
+            found.append({"key_points": [f"{san} is not a legal move in this position."]})
+    return found
+
+
+def _is_legal(board: chess.Board, san: str) -> bool:
+    try:
+        board.parse_san(san)
+    except ValueError:
+        return False
+    return True
+
+
+def _grounding(game: AnalyzedGame, facts: dict | None, student_is_white: bool) -> Grounding:
+    grounding = Grounding(student_is_white)
+    grounding.add_game_moves(game.moves_san)
+    if facts:
+        grounding.add_facts(facts)
+    return grounding
+
+
+def _side(white: bool) -> str:
+    return chess.COLOR_NAMES[white]
+
+
+def _may_be_tool_call(text: str) -> bool:
+    return text.lstrip().startswith(("{", "```"))
+
+
+def _tool_call_in_text(text: str) -> ToolCall | None:
+    """Small models sometimes write {"tool": ..., "args": ...} as their answer instead of calling the tool."""
+    match = re.search(r"\{.*\}", text, re.DOTALL)
+    if not match or not _may_be_tool_call(text):
+        return None
+    try:
+        data = json.loads(match[0])
+    except ValueError:
+        return None
+    name, args = data.get("tool") or data.get("name"), data.get("args") or data.get("arguments") or {}
+    return ToolCall(name, args) if isinstance(name, str) and isinstance(args, dict) else None

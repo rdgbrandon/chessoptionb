@@ -1,5 +1,6 @@
 """SQLite tables and engine setup."""
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import Engine
@@ -40,6 +41,43 @@ class EngineResult(SQLModel, table=True):
     depth: int = Field(primary_key=True)
     multipv: int = Field(primary_key=True)
     lines: str
+
+
+class CoachNote(SQLModel, table=True):
+    """A finished explanation or summary (ply 0), so that the same question is not asked twice."""
+
+    game_id: str = Field(primary_key=True)
+    ply: int = Field(primary_key=True)
+    # The student's side: the coach addresses them.
+    side: str = Field(primary_key=True)
+    prompt_version: str = Field(primary_key=True)
+    model: str = Field(primary_key=True)
+    text: str
+
+
+class LLMCall(SQLModel, table=True):
+    """One answer of the language model and what the validator found in it."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    kind: str
+    prompt_version: str
+    provider: str
+    model: str
+    # 2 when the first answer failed the check.
+    attempt: int
+    prompt_tokens: int
+    completion_tokens: int
+    latency_ms: int
+    tool_calls: int
+    # Moves and squares in the answer, and how many of them the facts do not contain.
+    moves_mentioned: int
+    moves_unverified: int
+    hallucinated_move_rate: float
+    # JSON list of everything that could not be verified.
+    problems: str
+    dropped_sentences: int
+    answer: str
 
 
 def create_database(path: Path) -> Engine:

@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.db import Game
 
@@ -10,6 +10,28 @@ Side = Literal["white", "black"]
 Outcome = Literal["win", "loss", "draw"]
 
 DRAW_RESULTS = {"agreed", "repetition", "stalemate", "insufficient", "50move", "timevsinsufficient"}
+
+
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class StudentSide(BaseModel):
+    """Whose side the coach takes."""
+
+    side: Side
+
+    @property
+    def is_white(self) -> bool:
+        return self.side == "white"
+
+
+class ChatRequest(StudentSide):
+    """A question about the game. `turns` ends with the student's question; `ply` is the position on the board."""
+
+    turns: list[ChatTurn] = Field(min_length=1, max_length=40)
+    ply: int = Field(ge=0)
 
 
 class PlayerSummary(BaseModel):
