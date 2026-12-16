@@ -1,7 +1,9 @@
 """Turns Chess.com archive entries into games the app can review."""
 
+import asyncio
 import io
 import re
+from itertools import islice
 from typing import Any
 
 import chess.pgn
@@ -49,13 +51,18 @@ def to_game(raw: dict[str, Any]) -> Game | None:
     )
 
 
-async def recent_games(client: ChessComClient, username: str, limit: int) -> list[Game]:
-    """The player's latest reviewable games, newest first."""
+async def recent_games(
+    client: ChessComClient, username: str, limit: int, months: int | None = MAX_ARCHIVES
+) -> list[Game]:
+    """The player's latest reviewable games, newest first. `months` is how far back to look; None means everything."""
     games: list[Game] = []
-    for url in (await client.archives(username))[:MAX_ARCHIVES]:
-        for raw in await client.archive(url):
-            if game := to_game(raw):
-                games.append(game)
-                if len(games) == limit:
-                    return games
+    for url in (await client.archives(username))[:months]:
+        # Reading a month of PGNs can take a second, which must not hold up other requests.
+        games += await asyncio.to_thread(_reviewable, await client.archive(url), limit - len(games))
+        if len(games) >= limit:
+            break
     return games
+
+
+def _reviewable(raw_games: list[dict[str, Any]], limit: int) -> list[Game]:
+    return list(islice(filter(None, map(to_game, raw_games)), limit))

@@ -6,6 +6,7 @@ import chess
 from pydantic import BaseModel, Field
 
 from app.analysis.human_model import Prediction
+from app.coach.personas import DEFAULT_ID
 from app.db import Game
 
 Side = Literal["white", "black"]
@@ -19,7 +20,13 @@ class ChatTurn(BaseModel):
     content: str = Field(min_length=1, max_length=4000)
 
 
-class StudentSide(BaseModel):
+class WithCoach(BaseModel):
+    """A request to one of the coaches."""
+
+    coach: str = DEFAULT_ID
+
+
+class StudentSide(WithCoach):
     """Whose side the coach takes."""
 
     side: Side
@@ -34,6 +41,13 @@ class ChatRequest(StudentSide):
 
     turns: list[ChatTurn] = Field(min_length=1, max_length=40)
     ply: int = Field(ge=0)
+
+
+class CoachDescription(BaseModel):
+    """`replaces` is the id of a coach that the new one takes the place of."""
+
+    description: str = Field(min_length=3, max_length=400)
+    replaces: str | None = None
 
 
 class Features(BaseModel):

@@ -1,13 +1,14 @@
 import { Link, useParams } from 'react-router'
-import type { PlayerProfile } from '../api'
+import type { LearnedSoFar, PlayerProfile } from '../api'
 import BarList from '../components/profile/BarList'
 import Highlights from '../components/profile/Highlights'
+import LearnedHistory from '../components/profile/LearnedHistory'
 import RatingChart from '../components/profile/RatingChart'
 import ResultsTable, { ResultsLegend } from '../components/profile/ResultsTable'
 import Section from '../components/profile/Section'
 import StudyPlan from '../components/profile/StudyPlan'
 import { Failure, Loading } from '../components/Status'
-import { useProfile } from '../hooks/useProfile'
+import { useHistory, useProfile } from '../hooks/useProfile'
 import { capitalize, formatDate } from '../lib/format'
 import { WEAKNESSES } from '../lib/weaknesses'
 
@@ -18,6 +19,7 @@ const MAX_OPENINGS = 8
 export default function Profile() {
   const { username = '' } = useParams()
   const { status, done, total, profile, error, retry } = useProfile(username)
+  const history = useHistory(username, status === 'done' && profile !== null)
 
   return (
     <main className="mx-auto max-w-5xl p-3 sm:p-6">
@@ -46,7 +48,7 @@ export default function Profile() {
           No standard chess games to learn from yet. Variants such as Chess960 are not supported.
         </p>
       )}
-      {profile && <Statistics profile={profile} username={username} isComplete={status === 'done'} />}
+      {profile && <Statistics profile={profile} history={history} username={username} isComplete={status === 'done'} />}
     </main>
   )
 }
@@ -66,11 +68,13 @@ function Progress({ done, total }: { done: number; total: number }) {
 
 interface StatisticsProps {
   profile: PlayerProfile
+  /** Null until it is known. */
+  history: LearnedSoFar | null
   username: string
   isComplete: boolean
 }
 
-function Statistics({ profile, username, isComplete }: StatisticsProps) {
+function Statistics({ profile, history, username, isComplete }: StatisticsProps) {
   const { moves, clock, weaknesses, by_phase, errors_explained } = profile
   const trends = profile.ratings.filter((trend) => trend.points.length > 1)
   const openings = profile.by_opening.filter((row) => row.games >= MIN_OPENING_GAMES).slice(0, MAX_OPENINGS)
@@ -80,6 +84,8 @@ function Statistics({ profile, username, isComplete }: StatisticsProps) {
       <div className="rounded-lg bg-panel pt-2">
         <StudyPlan username={username} isReady={isComplete} />
       </div>
+
+      {history && (history.model || history.is_learning) && <LearnedHistory history={history} />}
 
       <div className="grid items-start gap-3 lg:grid-cols-2">
         <Section
@@ -93,6 +99,15 @@ function Statistics({ profile, username, isComplete }: StatisticsProps) {
                 value: count,
                 text: `${count}×`,
                 detail: `in ${games} ${games === 1 ? 'game' : 'games'}`,
+                action: history?.model?.examples[weakness]?.length && (
+                  <Link
+                    to={`/players/${encodeURIComponent(username)}/puzzles/${weakness}`}
+                    aria-label={`Practice: ${WEAKNESSES[weakness]}`}
+                    className="font-semibold text-ink-muted underline hover:text-white"
+                  >
+                    Practice
+                  </Link>
+                ),
               }))}
             />
           ) : (

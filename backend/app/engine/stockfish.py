@@ -89,14 +89,14 @@ class EnginePool:
         return lines
 
     async def analyse_game(
-        self, positions: Sequence[chess.Board], in_background: bool = False
+        self, positions: Sequence[chess.Board], at_once: int | None = None
     ) -> AsyncIterator[tuple[int, list[Line]]]:
         """Analyze all positions and yield (index, lines) as each one finishes.
 
-        Work `in_background` never queues more positions than there are engines, so somebody who opens a game in
-        the meantime does not have to wait for it.
+        Background work asks for only a few positions `at_once`. Then somebody who opens a game in the meantime does
+        not have to wait behind all the others.
         """
-        queue = asyncio.Semaphore(self._settings.engine_pool_size if in_background else len(positions))
+        queue = asyncio.Semaphore(at_once or max(len(positions), 1))
 
         async def analyse(index: int) -> tuple[int, list[Line]]:
             async with queue:

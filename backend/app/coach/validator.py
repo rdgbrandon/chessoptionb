@@ -65,10 +65,23 @@ TACTICS = [
         ),
         ("giving check", "in check", "out of check", "_in_check_"),
     ),
+    # Nobody moves into check, and kings are never taken.
+    (re.compile(r"\binto (?:a )?check\b|\bking\b[^.,;]{0,40}\b(?:taken|captured)\b", re.IGNORECASE), ()),
+    (
+        re.compile(
+            r"\bexpos\w+ (?:your |the |their )?(?:opponent['’]s )?king\b"
+            r"|\bking(?:['’]s)? (?:\w+ )?(?:exposed|vulnerable|unsafe|open|in the open)\b",
+            re.IGNORECASE,
+        ),
+        ("king exposed",),
+    ),
     (re.compile(r"\bblunder", re.IGNORECASE), ("Blunder", "blunders per game")),
     (re.compile(r"\bbrilliant", re.IGNORECASE), ("Brilliant",)),
     (re.compile(r"\b(?:check)?mat(?:e|es|ed|ing)\b(?!rial)", re.IGNORECASE), ("_mates_in_", "checkmate", "mate_in")),
 ]
+
+# Advice for every game is no claim about this one: "When an opponent blunders, take what they leave."
+IN_GENERAL = re.compile(r"\b(?:when(?:ever)?|if|avoid|fewer|no more)\s+(?:[\w'’]+\s+){0,4}?blunder\w*", re.IGNORECASE)
 
 # Claims that castling is not possible, and why. These count in a negative sentence too.
 CASTLING_CLAIMS = [
@@ -130,11 +143,33 @@ THEIR_CHANCES = re.compile(
     re.IGNORECASE,
 )
 # The student never sees the fact sheet, so the answer must not talk about it. And the coach is not one of the players.
+# A coach with a character may say "my old ship", but not "my bishop".
 LEAKS = re.compile(
-    r"\b(?:the|these) facts\b|\bkey points?\b|\b(?:is|are) (?:not )?listed\b|\bthe student\b|\b(?:my|mine)\b"
-    r"|\bhuman[ _]model\b|\bdo not (?:call|speculate)\b",
+    r"\b(?:the|these) facts\b|\bkey points?\b|\b(?:is|are) (?:not )?listed\b|\bthe student\b|\bmine\b"
+    r"|\bmy (?:own )?(?:\w+ )?(?:king|queen|rook|bishop|knight|pawn|piece|move|chance|position|opponent|side|advantage"
+    r"|material|clock|time|game|rating|level|attack|defen[cs]e|plan|turn|winning|mistake|blunder|error|reply|answer"
+    r"|threat|center|opening|endgame)s?\b"
+    r"|\b(?:allow\w*|let\w*) me (?:to )?(?:take|capture|win|attack|fork|pin|check|play|trade)\b"
+    r"|\bI (?:can |could |will |now |then |simply |just )*(?:takes?|took|captured?|won|win|attack(?:ed)?|fork(?:ed)?|threaten(?:ed)?|trade[ds]?|castled?|lost|lose)\b"
+    r"|\bhuman[ _]model\b|\bplayer[ _]history\b|\bdo not (?:call|speculate)\b",
     re.IGNORECASE,
 )
+# Claims about the student's other games. They need a "player_history" or a summary of the student.
+OTHER_GAMES = re.compile(
+    r"\b(?:last|recent|earlier|previous|past|other) (?:\w+ )?games\b|\blast \d+ days\b|\b\d+ times\b"
+    r"|\b(?:of|in) \d+ games\b|\b(?:pattern|habit) (?:in|of|from|across) your (?:\w+ )?games\b",
+    re.IGNORECASE,
+)
+# The same, or a share of the student's moves in general.
+WITH_NUMBERS_OF_THE_PAST = re.compile(rf"{OTHER_GAMES.pattern}|\bof your (?:\w+ )?moves\b", re.IGNORECASE)
+# An accuracy of 94% does not mean that 94% of the moves were right. Only the history knows such shares.
+SHARE_OF_MOVES = re.compile(r"(\d+(?:\.\d+)?)\s?% of your (?:\w+ )?moves\b", re.IGNORECASE)
+# Numbers that belong to this game: "12. Nxe5", "checkmate in 2", "3 pawns".
+OF_THIS_GAME = re.compile(
+    r"\b\d{1,3}\s*(?:\.{1,3}|…)\s*(?=[KQRBNa-hO0])|\bmate in \d+|\b\d+ (?:pawns?|moves? later)\b", re.IGNORECASE
+)
+# "28. or your moves" is what is left of "28.5% of your moves". A move number is followed by a move.
+BROKEN_NUMBER = re.compile(rf"(?<![\d.])\d{{1,3}}\. (?!{SAN.pattern})(?:\d|[a-z])\w*")
 NEGATION = re.compile(r"\b(?:no|not|never|without|nothing|none)\b|n['’]t\b", re.IGNORECASE)
 SENTENCE_END = re.compile(r"[.!?]+[\"”')]*\s+|\n+")
 MOVE_NUMBER = re.compile(r"(?:^|[\s(])\d{1,3}$")
@@ -148,6 +183,8 @@ CHANCE_KEYS = {"win_pct", "win_pct_before", "win_pct_after"}
 ACCURACY_KEYS = {"approximate_accuracy", "student_accuracy_by_phase"}
 # In the facts for a study plan.
 STATISTIC_KEYS = {"overall", "strength", "statistics"}
+# About the student's other games: finished sentences too, but next to the facts of a move or a game.
+HISTORY_KEYS = {"player_history", "about_the_student"}
 
 
 def normalize(san: str) -> str:
@@ -180,6 +217,8 @@ class Grounding:
     moments: dict[str, set[int]] = field(default_factory=dict)
     # Finished sentences with the numbers of a player's profile. If there are any, every number has to come from them.
     statistics: list[str] = field(default_factory=list)
+    # Finished sentences about the student's other games. They prove nothing about the position on the board.
+    history: list[str] = field(default_factory=list)
     text: str = ""
 
     def add_facts(self, facts: object, key: str = "", side: str = "") -> None:
@@ -203,6 +242,8 @@ class Grounding:
                 self.accuracies |= _roundings(facts)
         elif isinstance(facts, str) and key in FEN_KEYS:
             self._add_position(facts)
+        elif isinstance(facts, str) and key in HISTORY_KEYS:
+            self.history.append(facts)
         elif isinstance(facts, str):
             if key in STATISTIC_KEYS:
                 self.statistics.append(facts)
@@ -311,9 +352,15 @@ def check(text: str, grounding: Grounding, earlier: str = "") -> Check:
             found.unverified_claims += wrong_numbers(sentence, grounding.statistics, earlier)
             earlier += sentence
     else:
-        found.unverified_claims += (f"{number}%" for number in _wrong_numbers(text, grounding, earlier))
+        if grounding.history:
+            found.unverified_claims += claimed_progress(text, grounding.history)
+        for sentence in sentences(text):
+            found.unverified_claims += _wrong_about_the_past(sentence, grounding, earlier)
+            earlier += sentence
     for match in SPELLED_OUT.finditer(text):
         found.unverified_claims.append(f"“{match[0]}” instead of digits")
+    for match in BROKEN_NUMBER.finditer(text):
+        found.unverified_claims.append(f"the broken number “{match[0]}”")
     for match in LEAKS.finditer(text):
         found.unverified_claims.append(f"the phrase “{match[0]}”")
     for pattern, evidence in CASTLING_CLAIMS:
@@ -324,11 +371,29 @@ def check(text: str, grounding: Grounding, earlier: str = "") -> Check:
     for sentence in sentences(text):
         if NEGATION.search(sentence):
             continue  # "It is not pinned" claims no tactic.
+        claims = IN_GENERAL.sub("", sentence)
+        # "You allowed a fork 10 times" is about other games, so it needs no fork on the board.
+        known = grounding.text + (" ".join(grounding.history) if OTHER_GAMES.search(sentence) else "")
         for pattern, evidence in TACTICS:
-            match = pattern.search(sentence)
-            if match and not any(needle in grounding.text for needle in evidence):
+            match = pattern.search(claims)
+            if match and not any(needle in known for needle in evidence):
                 found.unverified_claims.append(match[0].lower())
     return found
+
+
+def _wrong_about_the_past(sentence: str, grounding: Grounding, earlier: str) -> Iterator[str]:
+    """Numbers that neither this game nor the student's history contains, and claims about unknown other games."""
+    wrong_here = [f"{number}%" for number in _wrong_numbers(sentence, grounding, earlier)]
+    shares = SHARE_OF_MOVES.findall(sentence)
+    if not grounding.history or not WITH_NUMBERS_OF_THE_PAST.search(sentence):
+        yield from dict.fromkeys(wrong_here + [f"{number}%" for number in shares])
+        if not grounding.history and (claim := OTHER_GAMES.search(sentence)):
+            yield f"“{claim[0]}”, because nothing is known about other games"
+        return
+    for number in wrong_numbers(OF_THIS_GAME.sub("", sentence), grounding.history, earlier):
+        # "Your chances drop to 24%, as in 9 of your last 50 games": the 24% are about this game.
+        if not number.endswith("%") or number.replace(" ", "") in wrong_here or number.rstrip(" %") in shares:
+            yield number
 
 
 def _wrong_about_players(text: str, grounding: Grounding) -> Iterator[str]:

@@ -15,8 +15,8 @@ export interface BoardViewControls {
   /** Stop at one move of the line. */
   showStep: (shown: number) => void
   startRetry: (fen: string) => void
-  /** Try a move. Returns whether it is legal. */
-  tryMove: (from: string, to: string) => boolean
+  /** Try a move, in the position of the retry or else in `fen`. Returns whether it is legal. */
+  tryMove: (from: string, to: string, fen?: string) => boolean
   close: () => void
 }
 
@@ -41,9 +41,10 @@ export function useBoardView(ply: number): BoardViewControls {
       setView({ kind: 'line', title, startFen: fen, moves: playLine(fen, line), shown: 0, playing: true }),
     showStep: (shown) => view?.kind === 'line' && setView({ ...view, shown, playing: false }),
     startRetry: (fen) => setView({ kind: 'retry', fen }),
-    tryMove: (from, to) => {
-      const move = view?.kind === 'retry' && !view.attempt ? findMove(view.fen, from, to) : null
-      if (move && view?.kind === 'retry') setView({ ...view, attempt: move })
+    tryMove: (from, to, fen) => {
+      const start = view?.kind === 'retry' && !view.attempt ? view.fen : view ? undefined : fen
+      const move = start ? findMove(start, from, to) : null
+      if (start && move) setView({ kind: 'retry', fen: start, attempt: move })
       return move !== null
     },
     close: () => setView(null),

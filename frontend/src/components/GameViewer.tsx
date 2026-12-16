@@ -1,8 +1,9 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { humanMoveUrl, type HumanMove as Prediction } from '../api'
 import type { AnalysisState } from '../hooks/useAnalysis'
 import { positionOf, useBoardView } from '../hooks/useBoardView'
 import { useCoach } from '../hooks/useCoach'
+import { Speaker, useCoaches } from '../hooks/useCoaches'
 import { useGameNavigation } from '../hooks/useGameNavigation'
 import { useJson } from '../hooks/useJson'
 import { CLASSIFICATIONS, hasBetterMove } from '../lib/classification'
@@ -10,6 +11,7 @@ import { parseGame, sideOf, type ParsedGame } from '../lib/pgn'
 import AnalysisSummary from './AnalysisSummary'
 import Board from './Board'
 import CoachChat from './CoachChat'
+import CoachPicker from './CoachPicker'
 import EvalBar from './EvalBar'
 import GameSummary from './GameSummary'
 import HumanMove from './HumanMove'
@@ -66,8 +68,16 @@ function Viewer({ gameId, game, username, header, analysis, onRetryAnalysis, has
   const [tab, setTab] = useState<Tab>('review')
   const [humanView, setHumanView] = useState(false)
   const navigation = useGameNavigation(game.moves.length)
-  const coach = useCoach(gameId, userSide, analysis.status === 'done')
+  const { coachOf, chooseFor, isReady } = useCoaches()
+  const reviewer = coachOf(gameId)
+  const coach = useCoach(gameId, userSide, reviewer.id, analysis.status === 'done' && isReady)
   const board = useBoardView(navigation.ply)
+
+  // The review stays with this coach, also if the user chooses another one for new reviews.
+  const isReviewed = coach.summary.status === 'done'
+  useEffect(() => {
+    if (isReviewed) chooseFor(gameId, reviewer.id)
+  }, [isReviewed, gameId, reviewer.id, chooseFor])
 
   const opponentSide = userSide === 'white' ? 'black' : 'white'
   const bottomSide = flipped ? opponentSide : userSide
@@ -103,6 +113,57 @@ function Viewer({ gameId, game, username, header, analysis, onRetryAnalysis, has
     navigation.goTo(notable?.ply ?? navigation.ply + 1)
   }
 
+  const panel =
+    tab === 'chat' ? (
+      <CoachChat
+        chat={coach.chat}
+        moves={game.moves}
+        currentPly={navigation.ply}
+        onAsk={coach.ask}
+        isReady={review !== undefined}
+      />
+    ) : (
+      <>
+        <AnalysisSummary
+          analysis={analysis}
+          onRetry={onRetryAnalysis}
+          game={game}
+          currentPly={navigation.ply}
+          onSelect={navigation.goTo}
+        />
+        <MoveList
+          moves={game.moves}
+          currentPly={navigation.ply}
+          onSelect={navigation.goTo}
+          reviews={review?.moves}
+          intro={
+            review && <GameSummary summary={coach.summary} onRetry={coach.retrySummary} onSelect={navigation.goTo} />
+          }
+          detail={
+            currentMove &&
+            moveReview && (
+              <MoveCard
+                move={currentMove}
+                review={moveReview}
+                fenBefore={fenBefore}
+                board={board}
+                explanation={coach.explanations[navigation.ply]}
+                humans={
+                  showsHumans && (
+                    <HumanMove move={currentMove} review={moveReview} prediction={human.data} error={human.error} />
+                  )
+                }
+                onToggleHumans={canCompare ? () => setHumanView(!humanView) : undefined}
+                onExplain={() => coach.explain(navigation.ply)}
+                onAsk={() => setTab('chat')}
+                onNext={navigation.ply < game.moves.length ? goToNext : undefined}
+              />
+            )
+          }
+        />
+      </>
+    )
+
   return (
     <main className="mx-auto flex max-w-[1500px] flex-col gap-4 p-3 lg:h-screen lg:flex-row lg:justify-center lg:gap-6 lg:p-4">
       <section aria-label="Board" className="w-full lg:w-[min(58vw,calc(100vh-5rem))]">
@@ -124,7 +185,10 @@ function Viewer({ gameId, game, username, header, analysis, onRetryAnalysis, has
         aria-label="Game review"
         className="flex h-[40rem] w-full flex-col overflow-hidden rounded-lg bg-panel lg:h-full lg:w-[min(38vw,30rem)]"
       >
-        {header && <header className="border-b border-white/5 px-4 py-3">{header}</header>}
+        <header className="space-y-2 border-b border-white/5 px-4 py-3">
+          {header}
+          <CoachPicker label="Coach for this review" coach={reviewer} onChange={(id) => chooseFor(gameId, id)} />
+        </header>
         <div role="tablist" aria-label="Review panel" className="flex shrink-0 bg-black/20">
           {TABS.map(([name, label]) => (
             <button
@@ -142,55 +206,7 @@ function Viewer({ gameId, game, username, header, analysis, onRetryAnalysis, has
           ))}
         </div>
         <div role="tabpanel" id="review-panel" aria-labelledby={`tab-${tab}`} className="flex min-h-0 flex-1 flex-col">
-          {tab === 'chat' ? (
-            <CoachChat
-              chat={coach.chat}
-              moves={game.moves}
-              currentPly={navigation.ply}
-              onAsk={coach.ask}
-              isReady={review !== undefined}
-            />
-          ) : (
-            <>
-              <AnalysisSummary
-                analysis={analysis}
-                onRetry={onRetryAnalysis}
-                game={game}
-                currentPly={navigation.ply}
-                onSelect={navigation.goTo}
-              />
-              <MoveList
-                moves={game.moves}
-                currentPly={navigation.ply}
-                onSelect={navigation.goTo}
-                reviews={review?.moves}
-                intro={
-                  review && <GameSummary summary={coach.summary} onRetry={coach.retrySummary} onSelect={navigation.goTo} />
-                }
-                detail={
-                  currentMove &&
-                  moveReview && (
-                    <MoveCard
-                      move={currentMove}
-                      review={moveReview}
-                      fenBefore={fenBefore}
-                      board={board}
-                      explanation={coach.explanations[navigation.ply]}
-                      humans={
-                        showsHumans && (
-                          <HumanMove move={currentMove} review={moveReview} prediction={human.data} error={human.error} />
-                        )
-                      }
-                      onToggleHumans={canCompare ? () => setHumanView(!humanView) : undefined}
-                      onExplain={() => coach.explain(navigation.ply)}
-                      onAsk={() => setTab('chat')}
-                      onNext={navigation.ply < game.moves.length ? goToNext : undefined}
-                    />
-                  )
-                }
-              />
-            </>
-          )}
+          <Speaker value={reviewer}>{panel}</Speaker>
         </div>
         <footer className="border-t border-white/5 p-3">
           <NavigationControls

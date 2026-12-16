@@ -16,18 +16,32 @@ from app.analysis.human_model import HumanModel, load_human_model, predict_move
 from app.analysis.openings import book_positions
 from app.analysis.profile import Profile
 from app.analysis.review import game_positions, review_game
+from app.analysis.weaknesses import Weakness
 from app.chesscom.client import ChessComClient, ChessComError, user_agent
 from app.chesscom.games import recent_games
-from app.coach.coach import Coach, Event
+from app.coach.coach import Coach, Event, Relationship
 from app.coach.factsheet import AnalyzedGame
+from app.coach.personas import Persona, PersonaText
 from app.coach.providers import create_provider
-from app.coach.providers.base import Provider
+from app.coach.providers.base import Provider, ProviderError
+from app.coach.roster import NewCoach, Roster, Unsuitable
 from app.coach.tools import ToolBox
 from app.config import Settings, get_settings
 from app.db import Game, create_database, store
 from app.engine.stockfish import EnginePool, EngineUnavailable
-from app.profiles import Profiles
-from app.schemas import ChatRequest, Features, GameDetail, GameListItem, HumanMove, PlayerSummary, StudentSide
+from app.practice import Attempt, Puzzle, Verdict, judge, puzzles
+from app.profiles import LearnedSoFar, Profiles
+from app.schemas import (
+    ChatRequest,
+    CoachDescription,
+    Features,
+    GameDetail,
+    GameListItem,
+    HumanMove,
+    PlayerSummary,
+    StudentSide,
+    WithCoach,
+)
 
 TIME_CLASSES = ("rapid", "blitz", "bullet", "daily")
 
@@ -46,6 +60,10 @@ def get_coach(request: Request) -> Coach:
     return request.app.state.coach
 
 
+def get_roster(request: Request) -> Roster:
+    return request.app.state.roster
+
+
 def get_profiles(request: Request) -> Profiles:
     return request.app.state.profiles
 
@@ -62,6 +80,7 @@ def get_session(request: Request):
 Client = Annotated[ChessComClient, Depends(get_client)]
 Engines = Annotated[EnginePool, Depends(get_engines)]
 TheCoach = Annotated[Coach, Depends(get_coach)]
+Coaches = Annotated[Roster, Depends(get_roster)]
 PlayerProfiles = Annotated[Profiles, Depends(get_profiles)]
 Humans = Annotated[HumanModel | None, Depends(get_human_model)]
 Database = Annotated[Session, Depends(get_session)]
@@ -91,12 +110,57 @@ async def player(username: str, client: Client) -> PlayerSummary:
 
 @api.get("/players/{username}/games")
 async def player_games(
-    username: str, client: Client, session: Database, limit: Annotated[int, Query(ge=1, le=100)] = 20
+    username: str,
+    client: Client,
+    session: Database,
+    profiles: PlayerProfiles,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> list[GameListItem]:
     games = await recent_games(client, username, limit)
     items = [GameListItem.for_player(game, username) for game in games]
     store(session, *games)
+    profiles.catch_up(username)
     return items
+
+
+@api.get("/coaches")
+async def coaches(roster: Coaches, own: Annotated[list[str], Query(max_length=50)] = []) -> list[Persona]:
+    """The coaches that come with the app, and the `own` ones of the user, by id."""
+    return roster.all(own)
+
+
+@api.post("/coaches")
+async def create_coach(request: CoachDescription, roster: Coaches) -> NewCoach:
+    """Have the model invent a coach from a description."""
+    if request.replaces:
+        custom_coach(request.replaces, roster)
+    try:
+        return await roster.create(request.description, request.replaces)
+    except Unsuitable as error:
+        raise HTTPException(422, str(error)) from error
+    except ProviderError as error:
+        raise HTTPException(503, str(error)) from error
+
+
+@api.put("/coaches/{coach_id}")
+async def edit_coach(coach_id: str, changes: PersonaText, roster: Coaches) -> Persona:
+    """Change a coach by hand. The same rules apply as for a coach from the model."""
+    coach = custom_coach(coach_id, roster)
+    return roster.save(Persona(**changes.model_dump(), **coach.model_dump(include={"id", "created_by", "source_prompt"})))
+
+
+def find_coach(coach_id: str, roster: Roster) -> Persona:
+    coach = roster.find(coach_id)
+    if not coach:
+        raise HTTPException(404, "This coach does not exist any more. Choose another one.")
+    return coach
+
+
+def custom_coach(coach_id: str, roster: Roster) -> Persona:
+    coach = find_coach(coach_id, roster)
+    if coach.created_by == "preset":
+        raise HTTPException(403, "The coaches that come with the app cannot be changed.")
+    return coach
 
 
 @api.post("/players/{username}/profile")
@@ -120,17 +184,47 @@ async def profile_events(username: str, profiles: Profiles) -> AsyncIterator[str
 
 
 @api.post("/players/{username}/study-plan")
-async def study_plan(username: str, profiles: PlayerProfiles, coach: TheCoach) -> StreamingResponse:
+async def study_plan(
+    username: str, request: WithCoach, profiles: PlayerProfiles, coach: TheCoach, roster: Coaches
+) -> StreamingResponse:
     """Server-sent events as in `coach_events`, without the key moments."""
+    persona = find_coach(request.coach, roster)
     profile = profiles.load(username)
     if not profile:
         raise HTTPException(404, "None of this player's games have been analyzed yet. Open the profile page first.")
-    return event_stream(plan_events(profile, coach))
+    return event_stream(plan_events(profile, coach, Relationship(persona, profiles.remembered(username))))
 
 
-async def plan_events(profile: Profile, coach: Coach) -> AsyncIterator[str]:
-    async for event in coach.study_plan(profile):
+async def plan_events(profile: Profile, coach: Coach, relationship: Relationship) -> AsyncIterator[str]:
+    async for event in coach.study_plan(profile, relationship):
         yield server_event(event.name, event.data)
+
+
+@api.get("/players/{username}/history")
+async def player_history(username: str, profiles: PlayerProfiles) -> LearnedSoFar:
+    """What the coach has learned from the player's older games, and whether it is still learning."""
+    model, progress = profiles.remembered(username), profiles.learning(username)
+    games = model.all_time.results.games if model else 0
+    return LearnedSoFar(
+        games=max(games, progress.done) if progress else games,
+        total=progress.total if progress else games,
+        is_learning=progress is not None,
+        model=model,
+    )
+
+
+@api.get("/players/{username}/puzzles/{weakness}")
+async def player_puzzles(
+    username: str, weakness: Weakness, request: Request, profiles: PlayerProfiles, engines: Engines
+) -> list[Puzzle]:
+    """The player's own clearest mistakes of one kind."""
+    model = profiles.remembered(username)
+    if not model:
+        raise HTTPException(404, "The coach does not know this player yet. Open the profile page first.")
+    try:
+        return await puzzles(model, weakness, request.app.state.database, engines)
+    except EngineUnavailable as error:
+        raise HTTPException(503, str(error)) from error
 
 
 def get_game(game_id: str, session: Database) -> Game:
@@ -175,6 +269,21 @@ async def analysis_events(pgn: str, engines: EnginePool) -> AsyncIterator[str]:
     yield server_event("review", review_game(positions, lines).model_dump(mode="json"))
 
 
+@api.post("/games/{game_id}/moves/{ply}/try")
+async def try_move(game: ImportedGame, ply: int, attempt: Attempt, engines: Engines) -> Verdict:
+    """Have Stockfish check another move instead of the one that was played."""
+    positions = game_positions(game.pgn)
+    if not 1 <= ply < len(positions):
+        raise HTTPException(404, "This game has no such move.")
+    move = chess.Move.from_uci(attempt.move)
+    if move not in positions[ply - 1].legal_moves:
+        raise HTTPException(422, "This move is not legal here.")
+    try:
+        return await judge(positions[ply - 1], move, engines)
+    except EngineUnavailable as error:
+        raise HTTPException(503, str(error)) from error
+
+
 @api.get("/games/{game_id}/moves/{ply}/human")
 async def human_move(game: ImportedGame, ply: int, human_model: Humans) -> HumanMove:
     """What players of this level would play instead, and which pieces speak for the played move."""
@@ -191,39 +300,69 @@ async def human_move(game: ImportedGame, ply: int, human_model: Humans) -> Human
     return HumanMove.of(prediction, before, rating)
 
 
+def relationship_with(game: Game, request: StudentSide, roster: Roster, profiles: Profiles) -> Relationship:
+    """The chosen coach, with what is known about the player on the student's side."""
+    username = game.white_name if request.is_white else game.black_name
+    return Relationship(find_coach(request.coach, roster), profiles.remembered(username))
+
+
 @api.post("/games/{game_id}/moves/{ply}/explain")
 async def explain_move(
-    game: ImportedGame, ply: int, student: StudentSide, engines: Engines, coach: TheCoach
+    game: ImportedGame,
+    ply: int,
+    student: StudentSide,
+    engines: Engines,
+    coach: TheCoach,
+    roster: Coaches,
+    profiles: PlayerProfiles,
 ) -> StreamingResponse:
     """Server-sent events, see `coach_events`."""
     if not 1 <= ply < len(game_positions(game.pgn)):
         raise HTTPException(404, "This game has no such move.")
+    relationship = relationship_with(game, student, roster, profiles)
 
     def answer(analyzed: AnalyzedGame) -> AsyncIterator[Event]:
-        return coach.explain(analyzed, ply, ToolBox(analyzed, engines, student.is_white), student.is_white)
+        toolbox = ToolBox(analyzed, engines, student.is_white)
+        return coach.explain(analyzed, ply, toolbox, student.is_white, relationship)
 
     return event_stream(coach_events(game, engines, answer))
 
 
 @api.post("/games/{game_id}/summary")
 async def summarize_game(
-    game: ImportedGame, student: StudentSide, engines: Engines, coach: TheCoach
+    game: ImportedGame,
+    student: StudentSide,
+    engines: Engines,
+    coach: TheCoach,
+    roster: Coaches,
+    profiles: PlayerProfiles,
 ) -> StreamingResponse:
     """Server-sent events: `moments` with the key moments, then as in `coach_events`."""
-    return event_stream(coach_events(game, engines, lambda analyzed: coach.summarize(analyzed, student.is_white)))
+    relationship = relationship_with(game, student, roster, profiles)
+    return event_stream(
+        coach_events(game, engines, lambda analyzed: coach.summarize(analyzed, student.is_white, relationship))
+    )
 
 
 @api.post("/games/{game_id}/chat")
-async def chat(game: ImportedGame, question: ChatRequest, engines: Engines, coach: TheCoach) -> StreamingResponse:
+async def chat(
+    game: ImportedGame,
+    question: ChatRequest,
+    engines: Engines,
+    coach: TheCoach,
+    roster: Coaches,
+    profiles: PlayerProfiles,
+) -> StreamingResponse:
     """Server-sent events, see `coach_events`."""
     if question.turns[-1].role != "user":
         raise HTTPException(422, "The last turn must be a question.")
     if question.ply >= len(game_positions(game.pgn)):
         raise HTTPException(404, "This game has no such move.")
+    relationship = relationship_with(game, question, roster, profiles)
 
     def answer(analyzed: AnalyzedGame) -> AsyncIterator[Event]:
         toolbox = ToolBox(analyzed, engines, question.is_white)
-        return coach.chat(analyzed, question.ply, question.turns, toolbox, question.is_white)
+        return coach.chat(analyzed, question.ply, question.turns, toolbox, question.is_white, relationship)
 
     return event_stream(coach_events(game, engines, answer))
 
@@ -280,19 +419,24 @@ def create_app(
             app.state.chesscom = ChessComClient(http, app.state.database)
             app.state.engines = EnginePool(settings, app.state.database)
             app.state.profiles = Profiles(
-                app.state.chesscom, app.state.engines, app.state.database, settings.profile_games
+                app.state.chesscom,
+                app.state.engines,
+                app.state.database,
+                settings.profile_games,
+                settings.history_games,
+                settings.engine_pool_size,
             )
             # Loading PyTorch takes seconds.
             app.state.human_model = human_model or await asyncio.to_thread(load_human_model, settings)
-            app.state.coach = Coach(
-                provider or create_provider(settings), app.state.database, app.state.human_model
-            )
+            llm = provider or create_provider(settings)
+            app.state.coach = Coach(llm, app.state.database, app.state.human_model)
+            app.state.roster = Roster(llm, app.state.database)
             yield
             await app.state.profiles.close()
             await app.state.engines.close()
         app.state.database.dispose()
 
-    app = FastAPI(title="Chess Coach API", version="0.5.0", lifespan=lifespan)
+    app = FastAPI(title="Chess Coach API", version="0.6.0", lifespan=lifespan)
     app.include_router(api)
     app.add_exception_handler(ChessComError, chesscom_error)
     return app

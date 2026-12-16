@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import type { AnalysisState } from '../hooks/useAnalysis'
 import { parseGame } from '../lib/pgn'
@@ -14,7 +15,10 @@ const fenAt = (ply: number) => (ply === 0 ? game.startFen : game.moves[ply - 1]!
 const RUNNING: AnalysisState = { status: 'running', done: 23, total: 82 }
 
 function renderReview(username = SAMPLE_USERNAME, analysis = RUNNING, onRetry = () => {}) {
-  render(<GameViewer gameId="game-1" pgn={SAMPLE_PGN} username={username} analysis={analysis} onRetryAnalysis={onRetry} />)
+  render(
+    <GameViewer gameId="game-1" pgn={SAMPLE_PGN} username={username} analysis={analysis} onRetryAnalysis={onRetry} />,
+    { wrapper: MemoryRouter },
+  )
   return userEvent.setup()
 }
 

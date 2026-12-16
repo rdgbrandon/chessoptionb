@@ -6,10 +6,12 @@ import pytest
 
 from app.analysis.profile import Profile, build_profile
 from app.analysis.weaknesses import Weakness
-from app.coach.coach import Coach, Event
+from app.coach.coach import Coach, Event, Relationship
+from app.coach.personas import PRESETS_BY_ID
 from app.coach.providers.base import ProviderError
 from app.coach.study_sheet import WEAKNESSES, focus_areas, student_rating, study_sheet
 from tests.test_coach import ScriptedModel, collect, database, logged, shown  # noqa: F401
+from tests.test_player_model import make_model
 from tests.test_profile import move, played
 
 HANGING = move("blunder", 0.4, weaknesses=[Weakness.HANGING_PIECE])
@@ -102,7 +104,7 @@ def test_a_true_plan_is_shown(database):  # noqa: F811
     assert shown(events) == "".join(GOOD_PLAN)
     assert events[-1] == Event("done")
     [call] = logged(database)
-    assert (call.kind, call.prompt_version) == ("study_plan", "STUDY_PLAN_V1")
+    assert (call.kind, call.prompt_version) == ("study_plan", "STUDY_PLAN_V2")
     request = model.requests[0][-1].content
     assert "You left a piece hanging 9 times, in 9 of your last 10 games." in request
 
@@ -141,3 +143,34 @@ def test_a_plan_is_kept_until_the_numbers_change(database):  # noqa: F811
 def test_a_failed_plan_is_not_kept(database):  # noqa: F811
     assert plan(ScriptedModel(ProviderError("The model is not running.")), database)[-1].name == "error"
     assert shown(plan(ScriptedModel(GOOD_PLAN), database)) == "".join(GOOD_PLAN)
+
+
+IMPROVED = make_model(recent_moves=[FORKED], earlier_moves=[HANGING, FORKED])
+
+
+def test_changes_are_part_of_the_statistics():
+    [hanging] = [area for area in focus_areas(IMPROVED.all_time, IMPROVED) if area.name == "leaving pieces hanging"]
+
+    assert hanging.statistics[-1] == (
+        "You are improving: in the last 30 days, you left a piece hanging 0 times in 12 games."
+    )
+
+
+def test_a_coach_raises_their_own_subject_first():
+    profile = IMPROVED.all_time
+    cheap_fork = move("mistake", 0.3, weaknesses=[Weakness.ALLOWED_FORK])
+    profile = build_profile("alice", [played(number, [*QUIET, HANGING, cheap_fork]) for number in range(1, 11)])
+
+    assert focus_areas(profile)[0].name == "leaving pieces hanging"
+    assert "fork" in focus_areas(profile, persona=PRESETS_BY_ID["ilka"])[0].name
+
+
+def test_progress_may_be_named_only_if_it_shows(database):  # noqa: F811
+    praise = "You are improving: you left a piece hanging 0 times in 12 games in the last 30 days."
+    model = ScriptedModel([praise], [praise], [praise])
+
+    assert shown(plan(model, database)) == ""
+    events = collect(Coach(model, database).study_plan(IMPROVED.all_time, Relationship(student=IMPROVED)))
+    assert shown(events) == praise
+    assert "Do not say that I am improving" in model.requests[0][-1].content
+    assert "Do not say that I am improving" not in model.requests[-1][-1].content

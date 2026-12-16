@@ -62,7 +62,7 @@ def test_true_statements_pass(answer):
         ("You can't castle here.", "can't castle"),
         ("Castling kingside is not legal.", "castling kingside is not legal"),
         ("The key points say so.", "the phrase “key points”"),
-        ("This attacks my bishop.", "the phrase “my”"),
+        ("This attacks my bishop.", "the phrase “my bishop”"),
     ],
 )
 def test_invented_statements_are_caught(answer, problem):
@@ -230,6 +230,19 @@ def test_the_facts_themselves_always_pass(name):
                 assert problems(point, own) == [], point
 
 
+@pytest.mark.parametrize(
+    ("answer", "problem"),
+    [
+        ("In the middlegame, 28. or your moves are errors.", ["the broken number “28. or”"]),
+        ("That is 28. 3 in all.", ["the broken number “28. 3”"]),
+        ("12. Nxe5 was an error, and 12. d4 was better.", []),
+        ("Look at move 12. Your knight is in danger.", []),
+    ],
+)
+def test_broken_numbers_are_caught(answer, problem):
+    assert [claim for claim in check(answer, grounding()).unverified_claims if "broken" in claim] == problem
+
+
 def test_counts_for_the_hallucinated_move_rate():
     found = check("After Nd5 comes Nxd5, not Qh5.", grounding())
     assert (found.mentioned, found.unverified_moves) == (3, ["Qh5"])
@@ -240,3 +253,79 @@ def test_sentences_keep_move_numbers_together():
     parts = sentences(text)
     assert parts == ["You played 10. Nd5. ", "Then 10... Nxd5 came!\n\n", "- Look first. ", "It helps"]
     assert "".join(parts) == text
+
+
+HISTORY = [
+    "You left a piece hanging 14 times, in 9 of your last 50 games.",
+    "In the middlegame, 24.8% of your moves are errors, compared with 16% overall.",
+]
+
+
+def grounding_with_history() -> Grounding:
+    facts = grounding()
+    facts.add_facts({"player_history": HISTORY})
+    return facts
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "You left a piece hanging 14 times in your last 50 games.",
+        "It is a pattern: 14 times in 9 of your last 50 games, a piece was left hanging.",
+        "In the middlegame, 24.8% of your moves are errors.",
+        "In your last 50 games, 24.8% of your middlegame moves were errors.",
+        "Your chances drop to 7%, and you left a piece hanging 14 times in your last 50 games.",
+    ],
+)
+def test_the_history_may_be_cited(answer):
+    assert problems(answer, grounding_with_history()) == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "problem"),
+    [
+        ("You left a piece hanging 15 times in your last 50 games.", "15"),
+        ("You left a piece hanging 14 times in your last 40 games.", "40"),
+        ("You allowed a fork 14 times in your last 50 games.", "14"),
+        ("In the endgame, 24.8% of your moves are errors.", "24.8%"),
+        ("You played 93% of your moves well.", "93%"),
+        # The history is no evidence for the board.
+        ("This move allows a fork.", "fork"),
+    ],
+)
+def test_a_wrong_history_is_caught(answer, problem):
+    assert problem in problems(answer, grounding_with_history())
+
+
+def test_nothing_is_known_about_other_games_without_a_history():
+    assert problems("You did this in 9 of your last 50 games.") != []
+    assert problems("This is a pattern in your recent games.") != []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "My rook takes your knight.",
+        "This allows me to take your knight.",
+        "Now I simply take the piece.",
+        "My best reply is clear.",
+        "That leaves your king exposed.",
+        "You moved your king into check.",
+        "Your king can be captured.",
+    ],
+)
+def test_the_coach_is_no_player_and_kings_are_not_taken(answer):
+    assert problems(answer) != []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "My old ship had a leak like this one.",
+        "Let me tell you what I would do with such a hull.",
+        "When an opponent blunders, take what they leave behind.",
+        "Try to avoid such a blunder in the next storm.",
+    ],
+)
+def test_a_character_may_talk_like_one(answer):
+    assert problems(answer, grounding("23.Be2")) == []

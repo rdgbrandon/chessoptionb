@@ -14,6 +14,8 @@ OPTIONS = {
     "num_ctx": 8192,
     "num_predict": 700,
 }
+# For a JSON object, which is something made up and not a report.
+CREATIVE = {"temperature": 0.9, "num_predict": 1200}
 # Loading the model takes seconds, so keep it in memory between questions.
 KEEP_ALIVE = "30m"
 # The first answer can wait for the model to load from disk.
@@ -29,7 +31,11 @@ class OllamaProvider(Provider):
         self._transport = transport
 
     async def chat(
-        self, messages: Sequence[Message], tools: Sequence[Tool] = (), may_call: bool = True
+        self,
+        messages: Sequence[Message],
+        tools: Sequence[Tool] = (),
+        may_call: bool = True,
+        schema: dict | None = None,
     ) -> AsyncIterator[Part]:
         request = {
             "model": self.model,
@@ -40,6 +46,8 @@ class OllamaProvider(Provider):
             "keep_alive": KEEP_ALIVE,
             "options": OPTIONS,
         }
+        if schema:
+            request |= {"format": schema, "options": OPTIONS | CREATIVE}
         if tools and may_call:
             request["tools"] = [
                 {

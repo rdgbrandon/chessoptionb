@@ -1,6 +1,7 @@
 /** The human view: what players of the same level would play, on the board and in words. */
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { HumanMove } from '../api'
 import { parseGame } from '../lib/pgn'
@@ -48,6 +49,7 @@ async function openMove(san: string, hasHumanModel = true) {
       onRetryAnalysis={() => {}}
       hasHumanModel={hasHumanModel}
     />,
+    { wrapper: MemoryRouter },
   )
   const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: san }))

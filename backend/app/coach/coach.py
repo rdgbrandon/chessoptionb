@@ -15,11 +15,15 @@ from sqlmodel import Session
 from app.analysis.classify import Classification
 from app.analysis.human_model import HumanModel, predict_move
 from app.analysis.key_moments import key_moments
+from app.analysis.player_model import PlayerModel
 from app.analysis.profile import Profile
 from app.analysis.words import why_illegal
 from app.coach import prompts
+from app.coach.citations import percents_in_digits
 from app.coach.factsheet import AnalyzedGame, game_sheet, human_facts, moment, move_sheet, notable_moves
 from app.coach.key_points import threats
+from app.coach.personas import DEFAULT, Persona, weaknesses_in_focus
+from app.coach.player_history import history_of_move, player_summary
 from app.coach.providers.base import Message, Original, Provider, ProviderError, ToolCall, Usage
 from app.coach.student_view import student_view
 from app.coach.study_sheet import student_rating, study_sheet
@@ -50,6 +54,26 @@ class Event:
     data: dict | list = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class Relationship:
+    """Who talks to whom: the coach's character, and what is known about the student from their other games."""
+
+    persona: Persona = DEFAULT
+    student: PlayerModel | None = None
+
+    @property
+    def summary(self) -> list[str]:
+        return player_summary(self.student) if self.student else []
+
+    @property
+    def summary_for_a_move(self) -> list[str]:
+        """Without habits: those that fit a move are in its "player_history", and others would be blamed on it."""
+        return player_summary(self.student, with_habits=False) if self.student else []
+
+
+STRANGERS = Relationship()
+
+
 @dataclass
 class Task:
     """One question for the model, with everything that may be said in the answer."""
@@ -58,9 +82,12 @@ class Task:
     prompt_version: str
     messages: list[Message]
     grounding: Grounding
+    persona: Persona = DEFAULT
     toolbox: ToolBox | None = None
     # Where to keep the answer, for tasks whose answer does not change.
     note_key: tuple[str, int, str] | None = None
+    # What the prompt says about the student's other games. New games change it, and then the answer is out of date.
+    about_student: tuple[str, ...] = ()
 
 
 @dataclass
@@ -81,98 +108,152 @@ class Coach:
         self._human_model = human_model
 
     async def explain(
-        self, game: AnalyzedGame, ply: int, toolbox: ToolBox, student_is_white: bool
+        self,
+        game: AnalyzedGame,
+        ply: int,
+        toolbox: ToolBox,
+        student_is_white: bool,
+        relationship: Relationship = STRANGERS,
     ) -> AsyncIterator[Event]:
-        sheet = await self._sheet(game, ply, student_is_white)
+        sheet = await self._sheet(game, ply, student_is_white, relationship)
+        persona = relationship.persona
+        about_student = relationship.summary_for_a_move
         classification = game.review.moves[ply - 1].classification
         if classification == Classification.BRILLIANT:
             sheet["if_accepted"] = await toolbox.accepted_offers(ply)
         task = Task(
             kind="explain",
-            prompt_version="EXPLAIN_MOVE_V2" if "human_model" in sheet else "EXPLAIN_MOVE_V1",
+            prompt_version=prompts.explain_version(sheet),
             messages=[
-                Message("system", prompts.system_prompt(game.rating(student_is_white))),
-                Message("user", prompts.explain_move(sheet, classification, student_is_white)),
+                Message(
+                    "system",
+                    prompts.system_prompt(
+                        game.rating(student_is_white),
+                        persona,
+                        about_student,
+                        prompts.saying_for(persona, f"{game.game.id} {ply}", prompts.EXPLANATIONS_PER_SAYING),
+                    ),
+                ),
+                Message("user", prompts.explain_move(sheet, classification, student_is_white, persona)),
             ],
             grounding=_grounding(
-                game, sheet, student_is_white, prompts.hidden_facts(classification) & (prompts.HIDDEN_MOVES | {"best"})
+                game,
+                sheet | {"about_the_student": about_student},
+                student_is_white,
+                prompts.hidden_facts(classification) & (prompts.HIDDEN_MOVES | {"best"}),
             ),
+            persona=persona,
             note_key=(game.game.id, ply, _side(student_is_white)),
+            about_student=(*about_student, *sheet.get("player_history", [])),
         )
         async for event in self._answer(task):
             yield event
 
-    async def summarize(self, game: AnalyzedGame, student_is_white: bool) -> AsyncIterator[Event]:
+    async def summarize(
+        self, game: AnalyzedGame, student_is_white: bool, relationship: Relationship = STRANGERS
+    ) -> AsyncIterator[Event]:
         yield Event("moments", [moment(game, move) for move in key_moments(game.review, student_is_white)])
         sheet = game_sheet(game, student_is_white)
+        persona = relationship.persona
         task = Task(
             kind="summary",
             prompt_version="GAME_SUMMARY_V1",
             messages=[
-                Message("system", prompts.system_prompt(game.rating(student_is_white))),
-                Message("user", prompts.game_summary(sheet, student_is_white)),
+                Message(
+                    "system",
+                    prompts.system_prompt(
+                        game.rating(student_is_white),
+                        persona,
+                        relationship.summary,
+                        prompts.saying_for(persona, game.game.id),
+                    ),
+                ),
+                Message("user", prompts.game_summary(sheet, student_is_white, persona)),
             ],
-            grounding=_grounding(game, sheet, student_is_white),
+            grounding=_grounding(game, sheet | {"about_the_student": relationship.summary}, student_is_white),
+            persona=persona,
             note_key=(game.game.id, 0, _side(student_is_white)),
+            about_student=tuple(relationship.summary),
         )
         async for event in self._answer(task):
             yield event
 
-    async def study_plan(self, profile: Profile) -> AsyncIterator[Event]:
-        sheet = study_sheet(profile)
+    async def study_plan(self, profile: Profile, relationship: Relationship = STRANGERS) -> AsyncIterator[Event]:
+        # The sheet says everything about the student, so the prompt needs no summary of them.
+        persona = relationship.persona
+        sheet = study_sheet(profile, relationship.student, persona)
         grounding = Grounding()
         grounding.add_facts(sheet)
         # The same statistics give the same plan; a new game changes them.
-        fingerprint = hashlib.sha256(json.dumps(sheet).encode()).hexdigest()
         task = Task(
             kind="study_plan",
-            prompt_version="STUDY_PLAN_V1",
+            prompt_version="STUDY_PLAN_V2",
             messages=[
-                Message("system", prompts.system_prompt(student_rating(profile))),
-                Message("user", prompts.study_plan(sheet)),
+                Message(
+                    "system",
+                    prompts.system_prompt(
+                        student_rating(profile), persona, saying=prompts.saying_for(persona, profile.username)
+                    ),
+                ),
+                Message("user", prompts.study_plan(sheet, persona)),
             ],
             grounding=grounding,
-            note_key=(fingerprint, 0, ""),
+            persona=persona,
+            note_key=(_fingerprint(sheet), 0, ""),
         )
         async for event in self._answer(task):
             yield event
 
     async def chat(
-        self, game: AnalyzedGame, ply: int, turns: list[ChatTurn], toolbox: ToolBox, student_is_white: bool
+        self,
+        game: AnalyzedGame,
+        ply: int,
+        turns: list[ChatTurn],
+        toolbox: ToolBox,
+        student_is_white: bool,
+        relationship: Relationship = STRANGERS,
     ) -> AsyncIterator[Event]:
-        current = await self._sheet(game, ply, student_is_white) if ply else None
+        persona = relationship.persona
+        current = await self._sheet(game, ply, student_is_white, relationship) if ply else None
         overview = game_sheet(game, student_is_white)
         notable = notable_moves(game, student_is_white)
         board = game.positions[ply]
         position = {"side_to_move": chess.COLOR_NAMES[board.turn], "threats": threats(board)}
         facts = {"game": overview, "notable_moves": notable, "current_move": current, "position_on_the_board": position}
-        grounding = _grounding(game, facts, student_is_white)
+        grounding = _grounding(game, facts | {"about_the_student": relationship.summary}, student_is_white)
         *earlier, question = turns[-CHAT_HISTORY - 1 :]
         lookups = await _lookups(game, ply, question.content, toolbox)
         grounding.add_facts(_without(lookups, prompts.HIDDEN_MOVES))
 
-        rules = prompts.system_prompt(game.rating(student_is_white))
+        rules = prompts.system_prompt(game.rating(student_is_white), persona, relationship.summary)
         task = Task(
             kind="chat",
             prompt_version="COACH_CHAT_V3" if current and "human_model" in current else "COACH_CHAT_V2",
             messages=[
-                Message("system", f"{rules}\n\n{prompts.chat_context(facts, student_is_white)}"),
+                Message("system", f"{rules}\n\n{prompts.chat_context(facts, student_is_white, persona)}"),
                 *(Message(turn.role, turn.content) for turn in earlier),
                 Message("user", prompts.chat_question(question.content, lookups, student_is_white)),
             ],
             grounding=grounding,
+            persona=persona,
             toolbox=toolbox,
         )
         async for event in self._answer(task):
             yield event
 
-    async def _sheet(self, game: AnalyzedGame, ply: int, student_is_white: bool) -> dict:
-        """The fact sheet of a move, with what players of that level would do if there is a model for it."""
+    async def _sheet(
+        self, game: AnalyzedGame, ply: int, student_is_white: bool, relationship: Relationship
+    ) -> dict:
+        """The fact sheet of a move, with what players of that level would do and what the student usually does."""
         sheet = move_sheet(game, ply, student_is_white)
         if self._human_model:
             prediction = await asyncio.to_thread(predict_move, self._human_model, game.game, game.positions, ply)
             if prediction:
                 sheet["human_model"] = human_facts(game, ply, prediction)
+        if relationship.student and sheet["moved_by"] == "student":
+            focus = weaknesses_in_focus(relationship.persona)
+            if history := history_of_move(relationship.student, game, ply, focus):
+                sheet["player_history"] = history
         return sheet
 
     async def _answer(self, task: Task) -> AsyncIterator[Event]:
@@ -202,6 +283,7 @@ class Coach:
                         shown = ""
                     yield part
                     continue
+                part = percents_in_digits(part)
                 result = check(part, task.grounding, earlier=attempt.text)
                 attempt.result.merge(result)
                 attempt.text += part
@@ -269,7 +351,7 @@ class Coach:
             session.add(
                 LLMCall(
                     kind=task.kind,
-                    prompt_version=task.prompt_version,
+                    prompt_version=_version(task),
                     provider=self._provider.name,
                     model=self._provider.model,
                     attempt=attempt.number,
@@ -291,11 +373,12 @@ class Coach:
         if not task.note_key:
             return None
         game_id, ply, side = task.note_key
+        memory = f"@{_fingerprint(task.about_student)}" if task.about_student else ""
         return {
             "game_id": game_id,
             "ply": ply,
             "side": side,
-            "prompt_version": task.prompt_version,
+            "prompt_version": _version(task) + memory,
             "model": self._provider.model,
         }
 
@@ -371,6 +454,16 @@ def _without(facts: object, hidden: frozenset[str]) -> object:
     if isinstance(facts, list):
         return [_without(value, hidden) for value in facts]
     return facts
+
+
+def _version(task: Task) -> str:
+    """The prompt and the coach's character, so that every coach keeps their own notes."""
+    character = task.persona.fingerprint
+    return f"{task.prompt_version}/{task.persona.id[:8]}:{character}" if character else task.prompt_version
+
+
+def _fingerprint(facts: object) -> str:
+    return hashlib.sha256(json.dumps(facts).encode()).hexdigest()[:16]
 
 
 def _side(white: bool) -> str:

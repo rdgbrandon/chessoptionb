@@ -18,6 +18,8 @@ class MoveRecord(BaseModel):
     """One move of the player."""
 
     ply: int
+    # The piece that moved, such as "knight".
+    piece: str
     classification: Classification
     phase: Phase
     ep_loss: float
@@ -28,7 +30,7 @@ class MoveRecord(BaseModel):
 
 
 # Raise this whenever the rules judge a move differently, so that stored records are made again.
-RULES_VERSION = 1
+RULES_VERSION = 2
 RECORDS = TypeAdapter(list[MoveRecord])
 
 
@@ -48,6 +50,7 @@ def record_moves(
         records.append(
             MoveRecord(
                 ply=move.ply,
+                piece=chess.piece_name(before.piece_type_at(after.peek().from_square)),
                 classification=move.classification,
                 phase=phase_of(before, move.ply),
                 ep_loss=move.ep_loss,

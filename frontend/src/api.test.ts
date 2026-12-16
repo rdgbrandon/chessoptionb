@@ -45,11 +45,11 @@ it('sends a question to the coach and passes on why it was refused', async () =>
   const fetchStub = vi.fn(async () => new Response(JSON.stringify({ detail: 'This game has no such move.' }), { status: 404 }))
   vi.stubGlobal('fetch', fetchStub)
 
-  const events = askCoach('game 1', { path: 'moves/99/explain', body: { side: 'black' } }, new AbortController().signal)
+  const events = askCoach('game 1', { path: 'moves/99/explain', body: { side: 'black', coach: 'maren' } }, new AbortController().signal)
 
   await expect(events.next()).rejects.toThrow('This game has no such move.')
   expect(fetchStub).toHaveBeenCalledWith(
     '/api/games/game%201/moves/99/explain',
-    expect.objectContaining({ method: 'POST', body: '{"side":"black"}' }),
+    expect.objectContaining({ method: 'POST', body: '{"side":"black","coach":"maren"}' }),
   )
 })

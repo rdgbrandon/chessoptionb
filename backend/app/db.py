@@ -54,6 +54,22 @@ class GameRecord(SQLModel, table=True):
     moves: str
 
 
+class PlayerMemory(SQLModel, table=True):
+    """What the coach has learned about a player: a `PlayerModel` as JSON. Made again after every batch of games."""
+
+    username: str = Field(primary_key=True)
+    # The same as for GameRecord.
+    version: int = Field(primary_key=True)
+    data: str
+
+
+class CustomCoach(SQLModel, table=True):
+    """A coach that a user has created: a `Persona` as JSON."""
+
+    id: str = Field(primary_key=True)
+    data: str
+
+
 class CoachNote(SQLModel, table=True):
     """A finished explanation, summary (ply 0) or study plan, so that the same question is not asked twice."""
 
@@ -62,6 +78,7 @@ class CoachNote(SQLModel, table=True):
     ply: int = Field(primary_key=True)
     # The student's side: the coach addresses them.
     side: str = Field(primary_key=True)
+    # With the coach who wrote it, if that is not the default one.
     prompt_version: str = Field(primary_key=True)
     model: str = Field(primary_key=True)
     text: str

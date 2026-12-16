@@ -1,3 +1,4 @@
+import { Link } from 'react-router'
 import { pieces } from '../components/pieces'
 import UsernameForm from '../components/UsernameForm'
 
@@ -15,6 +16,9 @@ export default function Home() {
       <div className="w-full rounded-lg bg-panel p-4">
         <UsernameForm />
       </div>
+      <Link to="/coaches" className="text-sm font-semibold text-ink-muted underline hover:text-white">
+        Choose or create your coach
+      </Link>
     </main>
   )
 }

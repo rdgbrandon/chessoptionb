@@ -2,8 +2,8 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { CoachEvent, MoveStats, PlayerProfile, ProfileEvent, Results } from '../api'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { CoachEvent, LearnedSoFar, MoveStats, PlayerProfile, ProfileEvent, Results } from '../api'
 import App from '../App'
 
 const results = (wins: number, draws: number, losses: number): Results => ({
@@ -75,6 +75,8 @@ const PLAN: CoachEvent[] = [
 /** One answer for each request to the profile; the plan always gets the same one. */
 let profileAnswers: (AnyEvent[] | ReadableStream<Uint8Array>)[]
 let planAnswer: CoachEvent[]
+/** Answers to the question what the coach has learned, the last one again and again. */
+let histories: LearnedSoFar[]
 let requests: string[]
 
 const encode = (event: AnyEvent) =>
@@ -91,11 +93,18 @@ function streamOf(events: AnyEvent[]) {
 
 beforeEach(() => {
   planAnswer = PLAN
+  histories = []
   requests = []
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
+      if (url === '/api/coaches') return new Response('[]')
       const path = url.replace('/api/players/alice/', '')
+      if (path === 'history') {
+        const history = histories.length > 1 ? histories.shift() : histories[0]
+        if (!history) throw new TypeError('Failed to fetch')
+        return new Response(JSON.stringify(history))
+      }
       requests.push(path)
       const answer = path === 'study-plan' ? planAnswer : path === 'profile' ? profileAnswers.shift() : undefined
       if (!answer) throw new TypeError('Failed to fetch')
@@ -220,4 +229,75 @@ it('draws a rating that never changed without complaints', async () => {
   expect(await screen.findByText('±0 over 3 games')).toBeVisible()
   expect(complaints).not.toHaveBeenCalled()
   complaints.mockRestore()
+})
+
+describe('what the coach has learned', () => {
+  const learned = (changes: Partial<LearnedSoFar> = {}): LearnedSoFar => ({
+    games: 40,
+    total: 40,
+    is_learning: false,
+    model: {
+      all_time: { ...PROFILE, results: results(20, 0, 20) },
+      recent: { ...PROFILE, results: results(10, 0, 10) },
+      habits: [
+        { weakness: 'hanging_piece', count: 24, games: 20, recent_count: 4, trend: 'better' },
+        { weakness: 'allowed_fork', count: 4, games: 4, recent_count: 2, trend: 'steady' },
+      ],
+      months: [
+        { month: '2026-03', games: 20, accuracy: 80, blunders_per_game: 1.2, hanging_per_game: 1 },
+        { month: '2026-04', games: 2, accuracy: 80, blunders_per_game: 9, hanging_per_game: 9 },
+        { month: '2026-05', games: 18, accuracy: 85, blunders_per_game: 0.8, hanging_per_game: 0.2 },
+      ],
+      examples: { hanging_piece: [{ game_id: 'game-1', ply: 7 }] },
+    },
+    ...changes,
+  })
+  const learnedSection = () => within(screen.getByRole('region', { name: 'What your coach has learned' }))
+
+  it('compares the last 30 days with all games', async () => {
+    histories = [learned()]
+    renderProfile([progress(10, 10), statistics(), DONE])
+
+    expect(await screen.findByText('Learned from 40 games.')).toBeVisible()
+    expect(screen.getByRole('row', { name: /^Left a piece hanging/ })).toHaveTextContent('Left a piece hanging6.02.0↓ Better')
+    expect(screen.getByRole('row', { name: /^Allowed a fork/ })).toHaveTextContent('1.01.0No clear change')
+    const chart = learnedSection().getByRole('img', { name: /^Pieces left hanging per game/ })
+    expect(chart).toHaveAccessibleName(/Mar 2026 1, May 2026 0.2/)
+  })
+
+  it.each([
+    ['recent', null],
+    ['earlier', { ...PROFILE, results: results(20, 0, 20) }],
+  ])('compares nothing if there are no %s games', async (_, recent) => {
+    histories = [learned({ model: { ...learned().model!, recent } })]
+    renderProfile([progress(10, 10), statistics(), DONE])
+
+    expect(await screen.findByText('Learned from 40 games.')).toBeVisible()
+    expect(screen.queryByText('Last 30 days')).toBeNull()
+  })
+
+  it('counts along while the coach is still learning', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    histories = [learned({ games: 212, total: 500, is_learning: true }), learned({ games: 500, total: 500 })]
+    renderProfile([progress(10, 10), statistics(), DONE])
+    expect(await screen.findByText(/Learned from 212 of 500 games/)).toBeVisible()
+
+    await act(() => vi.advanceTimersByTimeAsync(10_000))
+    vi.useRealTimers()
+
+    expect(await screen.findByText('Learned from 500 games.')).toBeVisible()
+  })
+
+  it('offers to practice what there are examples of', async () => {
+    histories = [learned()]
+    const weaknesses: PlayerProfile['weaknesses'] = [
+      { weakness: 'hanging_piece', count: 9, games: 5 },
+      { weakness: 'allowed_fork', count: 2, games: 2 },
+    ]
+    renderProfile([progress(10, 10), statistics({ weaknesses }), DONE])
+
+    const link = await screen.findByRole('link', { name: 'Practice: Left a piece hanging' })
+    expect(link).toHaveAttribute('href', '/players/alice/puzzles/hanging_piece')
+    expect(screen.queryByRole('link', { name: 'Practice: Allowed a fork' })).toBeNull()
+  })
 })

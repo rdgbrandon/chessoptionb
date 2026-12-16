@@ -22,7 +22,11 @@ class AnthropicProvider(Provider):
         self._client = anthropic.AsyncAnthropic(api_key=api_key or None, http_client=http_client)
 
     async def chat(
-        self, messages: Sequence[Message], tools: Sequence[Tool] = (), may_call: bool = True
+        self,
+        messages: Sequence[Message],
+        tools: Sequence[Tool] = (),
+        may_call: bool = True,
+        schema: dict | None = None,
     ) -> AsyncIterator[Part]:
         request: dict = {
             "model": self.model,
@@ -87,7 +91,11 @@ class OpenAIProvider(Provider):
         self._http_client = http_client
 
     async def chat(
-        self, messages: Sequence[Message], tools: Sequence[Tool] = (), may_call: bool = True
+        self,
+        messages: Sequence[Message],
+        tools: Sequence[Tool] = (),
+        may_call: bool = True,
+        schema: dict | None = None,
     ) -> AsyncIterator[Part]:
         if not self._api_key or not self.model:
             raise ProviderError("Set OPENAI_API_KEY and API_MODEL in .env to use OpenAI.")

@@ -6,13 +6,15 @@ import json
 import pytest
 from sqlmodel import Session, select
 
-from app.coach.coach import Coach, Event
+from app.coach.coach import Coach, Event, Relationship
 from app.coach.factsheet import move_sheet
+from app.coach.personas import PRESETS_BY_ID
 from app.coach.providers.base import Message, Original, Provider, ProviderError, ToolCall, Usage
 from app.coach.tools import ToolBox
 from app.db import LLMCall, create_database
 from app.schemas import ChatTurn
 from tests.analyzed import FakeEngines, FakeHumanModel, analyzed, ply_of
+from tests.test_player_model import make_model
 
 TRUE = "Your bishop on f4 was in danger. "
 ALSO_TRUE = "Instead, dxe5 was better."
@@ -29,7 +31,7 @@ class ScriptedModel(Provider):
         self.requests: list[list[Message]] = []
         self.may_call: list[bool] = []
 
-    async def chat(self, messages, tools=(), may_call=True):
+    async def chat(self, messages, tools=(), may_call=True, schema=None):
         self.requests.append(list(messages))
         self.may_call.append(bool(tools) and may_call)
         answer = self._answers.pop(0)
@@ -397,3 +399,61 @@ def test_a_line_may_end_the_game():
 )
 def test_bad_tool_calls_explain_themselves(name, args, error):
     assert error in run_tool(name, args)["error"]
+
+
+KNOWN = Relationship(PRESETS_BY_ID["ilka"], make_model())
+
+
+def explain_to(relationship, model, database, move="23.Be2") -> list[Event]:
+    game = analyzed("rapid_594")
+    toolbox = ToolBox(game, FakeEngines(), True)
+    return collect(Coach(model, database).explain(game, ply_of(game, move), toolbox, True, relationship))
+
+
+def test_the_prompt_has_rules_character_student_and_facts_in_this_order(database):
+    model = ScriptedModel(["Look first."])
+    explain_to(KNOWN, model, database)
+
+    text = "\n".join(message.content for message in model.requests[0])
+    order = ["They take priority", "You are Coach Ilka", "In your last 32 games", "FACTS", "player_history", "TASK"]
+    places = [text.index(part) for part in order]
+    assert places == sorted(places)
+    assert "pattern in my games" in text
+    assert logged(database)[0].prompt_version.startswith("EXPLAIN_MOVE_V3/ilka:")
+
+
+def test_a_note_is_written_again_when_the_student_has_changed(database):
+    model = ScriptedModel(["Look first."], ["Better."])
+    explain_to(KNOWN, model, database)
+    assert shown(explain_to(KNOWN, model, database)) == "Look first."
+
+    more = Relationship(KNOWN.persona, make_model(recent=13))
+    assert shown(explain_to(more, model, database)) == "Better."
+
+
+def test_a_coach_who_talks_like_a_player_is_told_so(database):
+    model = ScriptedModel(["My rook takes it."], ["Your opponent takes it."])
+
+    assert shown(explain_to(KNOWN, model, database)) == "Your opponent takes it."
+    correction = model.requests[1][-1].content
+    assert "as if you were a player" in correction
+    assert "not in the facts" not in correction
+
+
+def test_percentages_in_words_are_repaired_instead_of_rejected(database):
+    model = ScriptedModel(["This leaves you with a seven percent chance."])
+
+    assert shown(explain(model, database)) == "This leaves you with a 7 percent chance."
+
+
+def test_every_task_is_in_character(database):
+    game = analyzed("rapid_594")
+    toolbox = ToolBox(game, FakeEngines(), True)
+    model = ScriptedModel(["You lost."], ["Look first."])
+    coach = Coach(model, database)
+    collect(coach.summarize(game, True, KNOWN))
+    collect(coach.chat(game, 19, [ChatTurn(role="user", content="Why?")], toolbox, True, KNOWN))
+
+    for request in model.requests:
+        assert "You are Coach Ilka" in request[0].content
+        assert "You left a piece hanging 20 times" in request[0].content

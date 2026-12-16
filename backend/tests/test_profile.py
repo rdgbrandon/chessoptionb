@@ -9,9 +9,10 @@ from app.analysis.weaknesses import Weakness
 from app.schemas import GameListItem
 
 
-def move(classification="best", ep_loss=0.0, phase="middlegame", low=False, weaknesses=()) -> MoveRecord:
+def move(classification="best", ep_loss=0.0, phase="middlegame", low=False, weaknesses=(), piece="pawn") -> MoveRecord:
     return MoveRecord(
         ply=1,
+        piece=piece,
         classification=Classification(classification),
         phase=phase,
         ep_loss=ep_loss,

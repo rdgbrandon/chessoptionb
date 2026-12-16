@@ -58,9 +58,14 @@ class Provider(ABC):
 
     @abstractmethod
     def chat(
-        self, messages: Sequence[Message], tools: Sequence[Tool] = (), may_call: bool = True
+        self,
+        messages: Sequence[Message],
+        tools: Sequence[Tool] = (),
+        may_call: bool = True,
+        schema: dict | None = None,
     ) -> AsyncIterator[Part]:
         """Stream one answer: pieces of text, tool calls, and the token usage at the end.
 
         Without `may_call`, the model has to answer in text even though the conversation used `tools`.
+        `schema` asks for a JSON object of that form. Not every provider can guarantee it, so check the answer.
         """

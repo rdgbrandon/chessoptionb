@@ -25,6 +25,9 @@ NUMBER_WORD = re.compile(
     re.IGNORECASE,
 )
 
+# "Forty percent", "from fifty to ten percent"
+PERCENT_IN_WORDS = re.compile(rf"{NUMBER_WORD.pattern}(?=\s+(?:(?:to|or|and)\s+[a-z\d-]+\s+)?percent\b)", re.IGNORECASE)
+
 # What a statistic can be about, and how a plan may put it.
 SUBJECTS = {
     name: re.compile(pattern, re.IGNORECASE)
@@ -83,6 +86,9 @@ GAMES = re.compile(r"\s+(?:of\b|(?:[a-z]+\s+){0,2}games?\b)", re.IGNORECASE)
 OPENING = re.compile(r"\bin the (.+?), you won\b")
 OPENING_KIND = re.compile(r"\s+(?:defense|game|opening|attack|system|gambit)\b.*")
 
+# "In your last 50 games" only says where a number comes from, so it goes with every statistic.
+PERIOD = re.compile(r"\blast (\d+ (?:games|days))\b", re.IGNORECASE)
+
 # The plan's own numbers say how much to practice: "15 minutes", "10 to 15 new puzzles", "3 times a week".
 AMOUNT = r"\d+(?:\s?(?:-|–|to|or)\s?\d+)?"
 PRACTICE = re.compile(
@@ -119,7 +125,9 @@ def wrong_numbers(sentence: str, statistics: list[str], earlier: str = "") -> It
     # What a list item is about is often said only once, at its start.
     context = earlier.rpartition("\n")[2] + sentence
     subjects, measures = _named(SUBJECTS, context), _named(MEASURES, sentence)
-    practice = [match.span() for match in PRACTICE.finditer(sentence)]
+    periods = {match[1] for statistic in statistics for match in PERIOD.finditer(statistic)}
+    ignored = [match.span() for match in PRACTICE.finditer(sentence)]
+    ignored += [match.span(1) for match in PERIOD.finditer(sentence) if match[1].lower() in periods]
     known = [
         number
         for statistic in statistics
@@ -130,11 +138,16 @@ def wrong_numbers(sentence: str, statistics: list[str], earlier: str = "") -> It
         if number.counts not in OUTCOMES or number.counts in measures
     ]
     for match in NUMBER.finditer(sentence):
-        if any(start <= match.start() < end for start, end in practice):
+        if any(start <= match.start() < end for start, end in ignored):
             continue
         cited = _number(sentence, match)
         if not any(_agree(cited, number) for number in known):
             yield match[0].strip()
+
+
+def percents_in_digits(text: str) -> str:
+    """Characters with a voice of their own like to write "ten percent"."""
+    return PERCENT_IN_WORDS.sub(_digits, text)
 
 
 def claimed_progress(text: str, statistics: list[str]) -> Iterator[str]:

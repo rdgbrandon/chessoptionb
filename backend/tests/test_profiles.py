@@ -12,7 +12,7 @@ from app.analysis.profile import build_profile
 from app.analysis.review import game_positions
 from app.chesscom.client import BASE_URL, ChessComClient
 from app.config import Settings
-from app.db import EngineResult, GameRecord
+from app.db import CachedResponse, EngineResult, GameRecord
 from app.engine.stockfish import LINES, EngineUnavailable
 from app.main import create_app
 from app.profiles import Profiles, Progress
@@ -93,15 +93,15 @@ def test_records_of_older_rules_are_not_used(app):
             session.add(GameRecord(game_id=record.game_id, side=record.side, version=0, moves=record.moves))
         session.commit()
 
-    assert app.post("/api/players/alice/study-plan").status_code == 404
+    assert app.post("/api/players/alice/study-plan", json={}).status_code == 404
 
 
 def test_the_study_plan_needs_a_profile(app):
-    assert app.post("/api/players/alice/study-plan").status_code == 404
+    assert app.post("/api/players/alice/study-plan", json={}).status_code == 404
 
     profile_events(app)
 
-    assert read_events(app.post("/api/players/ALICE/study-plan").text) == [
+    assert read_events(app.post("/api/players/ALICE/study-plan", json={}).text) == [
         ("text", {"text": "You lost 0 of your last 3 games. "}),
         ("text", {"text": "Enjoy your games!"}),
         ("done", {}),
@@ -145,8 +145,8 @@ class SlowEngines:
         self.games = 0
         self.error: Exception | None = None
 
-    async def analyse_game(self, positions, in_background=False):
-        assert in_background, "reviews that somebody is waiting for go first"
+    async def analyse_game(self, positions, at_once=None):
+        assert at_once, "reviews that somebody is waiting for go first"
         self.games += 1
         await self.may_go_on.wait()
         if self.error:
@@ -223,3 +223,71 @@ def test_after_an_error_the_next_visit_tries_again(chesscom, database, error, me
 
 def test_no_games_no_statistics():
     assert build_profile("alice", []) is None
+
+
+def run_history(chesscom, database, names, scenario, games=1):  # noqa: F811
+    """Runs `scenario(profiles, engines)` for a profile of `games` games and a history of all of `names`."""
+
+    async def run():
+        offer_games(chesscom, *names)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(chesscom), base_url=BASE_URL) as http:
+            engines = SlowEngines()
+            engines.may_go_on.set()
+            profiles = Profiles(ChessComClient(http, database), engines, database, games=games, history=500)
+            await asyncio.wait_for(scenario(profiles, engines), timeout=10)
+            await profiles.close()
+
+    asyncio.run(run())
+
+
+async def finish_learning(profiles: Profiles, name: str = "alice") -> None:
+    while profiles.learning(name):
+        await asyncio.sleep(0.01)
+
+
+def test_after_the_profile_the_coach_learns_from_older_games(chesscom, database):  # noqa: F811
+    async def scenario(profiles, engines):
+        assert not profiles.remembered("alice")
+        await all_steps(profiles, "alice")
+        assert profiles.remembered("Alice").all_time.results.games == 1
+        assert profiles.learning("alice")
+
+        await finish_learning(profiles)
+
+        assert engines.games == 3, "the first one was not analyzed again"
+        assert profiles.remembered("alice").all_time.results.games == 3
+        assert profiles.load("alice").results.games == 1, "the profile page keeps to the latest games"
+
+    run_history(chesscom, database, NAMES, scenario)
+
+
+def test_a_known_player_is_followed_without_a_visit_to_the_profile(chesscom, database):  # noqa: F811
+    async def scenario(profiles, engines):
+        profiles.catch_up("alice")
+        assert not profiles._jobs, "nobody asked to learn about this player"
+        await all_steps(profiles, "alice")
+        await finish_learning(profiles)
+
+        offer_games(chesscom, "rapid_594", "opera")
+        with Session(database) as session:
+            for cached in session.exec(select(CachedResponse)):
+                cached.fetched_at = 0
+            session.commit()
+        profiles.catch_up("Alice")
+        while profiles.remembered("alice").all_time.results.games < 2:
+            await asyncio.sleep(0.01)
+
+    run_history(chesscom, database, ["opera"], scenario)
+
+
+def test_an_error_in_the_history_leaves_the_profile_alone(chesscom, database):  # noqa: F811
+    async def scenario(profiles, engines):
+        [*_, finished] = await all_steps(profiles, "alice")
+        engines.error = EngineUnavailable("No Stockfish.")
+        await finish_learning(profiles)
+
+        assert finished.error is None
+        assert profiles.remembered("alice").all_time.results.games == 1
+        assert profiles._studies["alice"].progress.error == "No Stockfish."
+
+    run_history(chesscom, database, NAMES, scenario)

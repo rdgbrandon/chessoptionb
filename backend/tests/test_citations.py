@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.coach.citations import claimed_progress, wrong_numbers
+from app.coach.citations import claimed_progress, percents_in_digits, wrong_numbers
 
 STATISTICS = [
     "You won 35, drew 3 and lost 12 of your last 50 games.",
@@ -84,3 +84,21 @@ def test_progress_needs_a_number():
     assert list(claimed_progress("You are making great progress.", STATISTICS))
     assert list(claimed_progress("Your focus is already making a difference.", STATISTICS))
     assert not list(claimed_progress("Keep going, and you will improve.", STATISTICS))
+
+
+def test_the_period_goes_with_every_statistic():
+    assert wrong("In your last 50 games, 24.8% of your moves in the middlegame are errors.") == []
+    assert wrong("In your last 60 games, 24.8% of your moves in the middlegame are errors.") == ["60"]
+
+
+@pytest.mark.parametrize(
+    ("text", "digits"),
+    [
+        ("only ten percent", "only 10 percent"),
+        ("from fifty to twenty-three percent", "from 50 to 23 percent"),
+        ("two pawns and forty percent", "two pawns and 40 percent"),
+        ("the Four Knights", "the Four Knights"),
+    ],
+)
+def test_percentages_in_words_become_digits(text, digits):
+    assert percents_in_digits(text) == digits

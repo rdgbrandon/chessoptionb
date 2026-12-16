@@ -31,6 +31,8 @@ class Settings(BaseSettings):
 
     # How many of a player's latest games the profile is based on.
     profile_games: int = 50
+    # How many of them the coach learns from, in the background. It takes about 10 seconds per game.
+    history_games: int = 500
 
     llm_provider: Literal["api", "ollama"] = "ollama"
     api_vendor: Literal["anthropic", "openai"] = "anthropic"

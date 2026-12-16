@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { useSpeaker } from '../hooks/useCoaches'
 import CoachAvatar from './CoachAvatar'
 
 interface CoachBubbleProps {
@@ -11,10 +12,11 @@ interface CoachBubbleProps {
 
 /** The coach with a speech bubble. */
 export default function CoachBubble({ label, children, actions }: CoachBubbleProps) {
+  const coach = useSpeaker()
   return (
     <section aria-label={label} className="flex gap-3 px-3 pt-2 pb-3">
       <div className="w-10 shrink-0">
-        <CoachAvatar />
+        <CoachAvatar avatar={coach.avatar} name={coach.name} />
         <p className="mt-1 text-center text-[9px] font-bold tracking-wider text-ink-faint" aria-hidden="true">
           COACH
         </p>

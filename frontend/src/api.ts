@@ -56,12 +56,17 @@ export interface HumanMove {
 const BACKEND_DOWN = 'The backend is not responding. Start it with “make dev”, then try again.'
 
 /** GET a JSON resource. Rejects with an Error whose message can be shown to the user. */
-export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+export const getJson = <T>(path: string, signal?: AbortSignal) => requestJson<T>(path, { signal })
+
+const sendJson = <T>(method: 'POST' | 'PUT', path: string, body: object, signal?: AbortSignal) =>
+  requestJson<T>(path, { method, signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
+async function requestJson<T>(path: string, options: RequestInit): Promise<T> {
   let response: Response
   try {
-    response = await fetch(path, { signal })
+    response = await fetch(path, options)
   } catch (error) {
-    if (signal?.aborted) throw error
+    if (options.signal?.aborted) throw error
     throw new Error(BACKEND_DOWN)
   }
   if (response.ok) return response.json()
@@ -148,11 +153,11 @@ export type CoachEvent =
   | { name: 'lookup'; data: { tool: string } }
   | { name: 'error'; data: { detail: string } }
 
-/** What to ask the coach. `side` is the side of the user. */
+/** What to ask the coach. `side` is the side of the user, `coach` the id of the chosen one. */
 export type CoachRequest =
-  | { path: 'summary'; body: { side: Side } }
-  | { path: `moves/${number}/explain`; body: { side: Side } }
-  | { path: 'chat'; body: { side: Side; ply: number; turns: ChatTurn[] } }
+  | { path: 'summary'; body: { side: Side; coach: string } }
+  | { path: `moves/${number}/explain`; body: { side: Side; coach: string } }
+  | { path: 'chat'; body: { side: Side; coach: string; ply: number; turns: ChatTurn[] } }
 
 export const askCoach = (gameId: string, { path, body }: CoachRequest, signal: AbortSignal) =>
   postForEvents<CoachEvent>(`${gameUrl(gameId)}/${path}`, body, signal)
@@ -231,8 +236,125 @@ export type ProfileEvent =
 export const buildProfile = (username: string, signal: AbortSignal) =>
   postForEvents<ProfileEvent>(`${playerUrl(username)}/profile`, undefined, signal)
 
-export const askForStudyPlan = (username: string, signal: AbortSignal) =>
-  postForEvents<CoachEvent>(`${playerUrl(username)}/study-plan`, undefined, signal)
+export const askForStudyPlan = (username: string, coach: string, signal: AbortSignal) =>
+  postForEvents<CoachEvent>(`${playerUrl(username)}/study-plan`, { coach }, signal)
+
+/** What the portrait of a coach is drawn from. Colors are written like "#a1b2c3". */
+export interface Avatar {
+  skin: string
+  face: 'round' | 'oval' | 'square'
+  hair_style: 'bald' | 'short' | 'curly' | 'long' | 'bun' | 'ponytail' | 'spiky'
+  hair_color: string
+  glasses: boolean
+  beard: boolean
+  outfit_color: string
+  accessory: 'none' | 'scarf' | 'bow_tie' | 'tie' | 'cap' | 'top_hat' | 'headband' | 'earrings' | 'eyepatch'
+}
+
+export type Focus =
+  | 'openings'
+  | 'middlegames'
+  | 'endgames'
+  | 'tactics'
+  | 'calculation'
+  | 'defense'
+  | 'checkmates'
+  | 'time_management'
+
+/** Everything about a coach that the user may change. */
+export interface CoachText {
+  name: string
+  tagline: string
+  voice: string[]
+  teaching_style: 'socratic' | 'direct' | 'encouraging' | 'strict'
+  focus: Focus[]
+  verbosity: 'short' | 'medium' | 'long'
+  humor: 'none' | 'light' | 'dry'
+  catchphrases: string[]
+  avatar: Avatar
+}
+
+export interface Coach extends CoachText {
+  id: string
+  created_by: 'preset' | 'prompt'
+  /** The description that a created coach comes from. */
+  source_prompt: string
+}
+
+/** The coaches that come with the app, then those of the user, who has to know their ids. */
+export const coachesUrl = (own: string[]) =>
+  `/api/coaches${own.length ? `?${new URLSearchParams(own.map((id) => ['own', id]))}` : ''}`
+
+/** Have the model invent a coach, or, with `replaces`, a new version of one. `notice` is something the user should know. */
+export const createCoach = (description: string, replaces?: string) =>
+  sendJson<{ coach: Coach; notice: string | null }>('POST', '/api/coaches', { description, replaces })
+
+export const saveCoach = (id: string, text: CoachText) =>
+  sendJson<Coach>('PUT', `/api/coaches/${encodeURIComponent(id)}`, text)
+
+/** One weakness over all games and in the last 30 days. `trend` is null if there are too few games to tell. */
+export interface Habit {
+  weakness: Weakness
+  count: number
+  games: number
+  recent_count: number
+  trend: 'better' | 'worse' | 'steady' | null
+}
+
+/** `month` is written like "2026-05". */
+export interface Month {
+  month: string
+  games: number
+  accuracy: number | null
+  blunders_per_game: number
+  hanging_per_game: number
+}
+
+/** What the coach knows about a player from all analyzed games. `recent` covers the last 30 days. */
+export interface PlayerModel {
+  all_time: PlayerProfile
+  recent: PlayerProfile | null
+  habits: Habit[]
+  months: Month[]
+  examples: Partial<Record<Weakness, { game_id: string; ply: number }[]>>
+}
+
+/** While the coach is still learning, `total` is how many games it will be. */
+export interface LearnedSoFar {
+  games: number
+  total: number
+  is_learning: boolean
+  model: PlayerModel | null
+}
+
+export const historyUrl = (username: string) => `${playerUrl(username)}/history`
+
+/** One of the player's own mistakes. `line` is the engine's, in UCI notation, and starts with the answer. */
+export interface Puzzle {
+  game_id: string
+  ply: number
+  weakness: Weakness
+  side: Side
+  fen: string
+  played_san: string
+  best_san: string
+  line: string[]
+  opponent: string
+  end_time: number
+}
+
+export const puzzlesUrl = (username: string, weakness: string) =>
+  `${playerUrl(username)}/puzzles/${encodeURIComponent(weakness)}`
+
+/** `good` moves are practically as good as the best one. */
+export interface Verdict {
+  san: string
+  verdict: 'best' | 'good' | 'wrong'
+}
+
+/** Have the engine check another move, in UCI notation, instead of the one played at `ply`. */
+export const tryMove = (gameId: string, ply: number, move: string, signal: AbortSignal) =>
+  sendJson<Verdict>('POST', `${gameUrl(gameId)}/moves/${ply}/try`, { move }, signal)
 
 /** POST, then yield the server-sent events of the response. Rejects like `getJson`. */
 async function* postForEvents<Event>(path: string, body: object | undefined, signal: AbortSignal): AsyncGenerator<Event> {
@@ -269,6 +391,14 @@ function parseEvent(block: string): unknown {
 
 async function failure(response: Response): Promise<Error> {
   const body = await response.json().catch(() => null)
+  if (typeof body?.detail === 'string') return new Error(body.detail)
+  // A rejected form: one problem for each field.
+  if (Array.isArray(body?.detail)) return new Error(body.detail.map(fieldProblem).join(' '))
   // The dev proxy answers with an empty 500 or 502 when the backend is down.
-  return new Error(typeof body?.detail === 'string' ? body.detail : BACKEND_DOWN)
+  return new Error(BACKEND_DOWN)
+}
+
+function fieldProblem({ loc, msg }: { loc: (string | number)[]; msg: string }): string {
+  const field = loc.filter((part) => typeof part === 'string' && part !== 'body').join(' ')
+  return `${field.replaceAll('_', ' ')}: ${msg.replace('Value error, ', '')}.`
 }

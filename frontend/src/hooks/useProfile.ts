@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
-import { askForStudyPlan, buildProfile, type PlayerProfile } from '../api'
+import {
+  askForStudyPlan,
+  buildProfile,
+  getJson,
+  historyUrl,
+  type LearnedSoFar,
+  type PlayerProfile,
+} from '../api'
 import { follow, STARTING } from './useCoach'
 
 export interface ProfileState {
@@ -51,17 +58,52 @@ export function useProfile(username: string) {
 }
 
 /** The coach's plan for the next week. Asked for once the statistics are complete. */
-export function useStudyPlan(username: string, isReady: boolean) {
+export function useStudyPlan(username: string, coach: string, isReady: boolean) {
   const [plan, setPlan] = useState(STARTING)
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     if (!isReady) return
     const controller = new AbortController()
-    void follow(askForStudyPlan(username, controller.signal), controller.signal, setPlan)
+    void follow(askForStudyPlan(username, coach, controller.signal), controller.signal, setPlan)
     return () => controller.abort()
-  }, [username, isReady, attempt])
+  }, [username, coach, isReady, attempt])
 
   const retry = useCallback(() => setAttempt((count) => count + 1), [])
   return { plan, retry }
+}
+
+const POLL_MS = 10_000
+
+/**
+ * What the coach has learned from the player's older games. Learning takes long and goes on without this page, so it is
+ * looked at every few seconds. Null until the first answer; the page works without it.
+ */
+export function useHistory(username: string, isReady: boolean): LearnedSoFar | null {
+  const [history, setHistory] = useState<LearnedSoFar | null>(null)
+
+  useEffect(() => {
+    setHistory(null)
+    if (!isReady) return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    async function look() {
+      try {
+        const learned = await getJson<LearnedSoFar>(historyUrl(username), controller.signal)
+        if (controller.signal.aborted) return
+        setHistory(learned)
+        if (!learned.is_learning) return
+      } catch {
+        if (controller.signal.aborted) return
+      }
+      timer = setTimeout(look, POLL_MS)
+    }
+    void look()
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
+  }, [username, isReady])
+
+  return history
 }

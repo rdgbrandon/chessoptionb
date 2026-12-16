@@ -1,6 +1,7 @@
 /** The coach inside the review: summary, explanations, engine lines, retries and chat. */
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CoachEvent } from '../api'
 import { parseGame } from '../lib/pgn'
@@ -72,6 +73,7 @@ function renderReview() {
       analysis={{ status: 'done', review: SAMPLE_REVIEW }}
       onRetryAnalysis={() => {}}
     />,
+    { wrapper: MemoryRouter },
   )
   return userEvent.setup()
 }
@@ -87,7 +89,7 @@ describe('summary', () => {
 
     expect(await summary.findByText('You won by checkmate.')).toBeInTheDocument()
     expect(summary.getByText('Keep attacking.').tagName).toBe('LI')
-    expect(requests).toEqual([{ path: 'summary', body: { side: 'black' } }])
+    expect(requests).toEqual([{ path: 'summary', body: { side: 'black', coach: 'maren' } }])
 
     await user.click(summary.getByRole('button', { name: /11… Na4/ }))
     expect(board()).toHaveAttribute('data-fen', game.moves[21]!.fenAfter)
@@ -266,6 +268,7 @@ describe('chat', () => {
       path: 'chat',
       body: {
         side: 'black',
+        coach: 'maren',
         ply: 1,
         turns: [
           { role: 'user', content: 'Why?' },

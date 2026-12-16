@@ -255,3 +255,16 @@ def test_openai_problems_are_explained():
 )
 def test_settings_choose_the_provider(settings, kind):
     assert isinstance(create_provider(Settings(_env_file=None, **settings)), kind)
+
+
+def test_ollama_can_be_held_to_a_schema():
+    server = Server(200, lines({"message": {"content": "{}"}, "done": True}))
+    schema = {"type": "object"}
+
+    async def run():
+        return [part async for part in ollama(server).chat(QUESTION, schema=schema)]
+
+    asyncio.run(run())
+    assert server.request["format"] == schema
+    collect(ollama(server))
+    assert "format" not in server.request

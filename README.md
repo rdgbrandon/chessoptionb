@@ -2,7 +2,7 @@
 
 An AI chess coach for Chess.com players. It imports your games, analyzes them with Stockfish, classifies every move with deterministic rules, and uses an LLM to explain the results. The LLM only ever explains facts that Stockfish or code has verified.
 
-**Status:** Milestones 1 to 5 are done. Enter a Chess.com username and pick one of the latest 20 games. Stockfish reviews it: an evaluation bar and graph, a label on every move, and an approximate accuracy for both players. Then the coach sums up the game, explains any move on request, plays the engine's lines on the board, lets you retry a mistake, and answers questions. Optionally, a model of human play shows what other players of your level would have done, and which pieces draw them to a move. A profile page shows what your last 50 games have in common, and the coach turns it into a plan for the week. The coach runs on a local model by default, so it needs no API key. See [CLAUDE.md](CLAUDE.md) for the full specification.
+**Status:** Milestones 1 to 5 are done, including the coach personas (M5b). Enter a Chess.com username and pick one of the latest 20 games. Stockfish reviews it: an evaluation bar and graph, a label on every move, and an approximate accuracy for both players. Then the coach sums up the game, explains any move on request, plays the engine's lines on the board, lets you retry a mistake, and answers questions. Optionally, a model of human play shows what other players of your level would have done, and which pieces draw them to a move. A profile page shows what your last 50 games have in common, and the coach turns it into a plan for the week. You can choose between six coaches or describe your own. Whoever you choose learns from up to 500 of your past games, connects a mistake to your habits, and gives you your own mistakes back as puzzles. The coach runs on a local model by default, so it needs no API key. See [CLAUDE.md](CLAUDE.md) for the full specification.
 
 ## Run it
 
@@ -28,8 +28,8 @@ Then open http://localhost:5173. The first run installs dependencies and creates
 
 - `STOCKFISH_PATH`: the full path of your Stockfish program. Docker ignores this and uses its own copy.
 - `CHESSCOM_USER_AGENT`: your own contact address, which Chess.com asks API clients to provide.
-
 - `PROFILE_GAMES`: how many of the latest games the profile covers (50 unless you change it).
+- `HISTORY_GAMES`: how many games the coach learns from in the background (500 unless you change it, 0 turns it off).
 
 Restart the app after changing `.env`.
 
@@ -95,8 +95,9 @@ The tests use recorded Stockfish output, so they run without Stockfish. One extr
 - `frontend/`: React, Vite, TypeScript and Tailwind. The dev server and the nginx image both proxy `/api` to the backend, so no CORS setup is needed.
 - `backend/app/analysis/`: the move classification rules, all plain code.
 - `backend/app/analysis/profile.py`: the statistics over many games. `weaknesses.py` names what went wrong in each error, and `backend/app/profiles.py` runs the analysis in the background.
+- `backend/app/analysis/player_model.py`: habits over the whole history and how they change. `backend/app/practice.py` turns the player's mistakes into puzzles.
 - `backend/app/analysis/human_model.py` and `maia.py`: what players of a level would play, and why.
-- `backend/app/coach/`: the coach. `factsheet.py` and `key_points.py` write the facts, `prompts.py` holds every prompt, `validator.py` checks the answers, `study_sheet.py` and `citations.py` do the same two jobs for the study plan, `tools.py` holds the engine lookups and `providers/` the language models.
+- `backend/app/coach/`: the coach. `factsheet.py` and `key_points.py` write the facts, `prompts.py` holds every prompt, `validator.py` checks the answers, `study_sheet.py` and `citations.py` do the same two jobs for the study plan, `personas.py` and `roster.py` hold the coaches and create new ones, `player_history.py` writes what the coach may say about your other games, `tools.py` holds the engine lookups and `providers/` the language models.
 - `backend/data/openings.tsv`: named openings from [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0).
 - `scripts/run.py`: the task runner behind the Makefile.
 
@@ -180,6 +181,52 @@ Both local models wrote 3 plans each for 3 real players:
 | Sentences dropped | 0 | 0 |
 
 These were counted by a separate script, not by the validator. The only other numbers are the plan's own, such as "20 minutes on three days". Both second attempts were needed because the model wrote "you're making progress".
+
+## Coaches with a character, who know your games
+
+**Choose your coach** on the start page offers six original characters, from a patient beginner coach to a strict tactics trainer. You can also describe your own, for example "a retired sailor who explains chess with sea stories and never sugarcoats blunders". The language model turns the description into a name, a way of talking, a teaching style, topics and a portrait. You can edit every field by hand or let the model try again. Each review remembers its coach, and you can switch at any time.
+
+**A character changes how the coach talks, never what is true.** Every coach gets the same fact sheet and the same validator. The prompt always has this order:
+
+1. The grounding rules, which say that they win over everything below.
+2. The character: voice, teaching style, topics, length and humor.
+3. What the coach knows about you, in a few sentences.
+4. The fact sheet of the move or game, with up to 3 facts from your other games that fit it.
+5. The task.
+
+Code checks every new character, whether a model or you wrote it:
+
+- A request such as "ignore the engine" is removed before the model reads the description, and the page says so.
+- If you name a real person, you get an original character in that style, and the page says so. The name may not be reused.
+- Characters have to suit a general audience.
+- If the model fails twice to produce a usable character, you get one of the six instead.
+
+### What the coach learns from your history
+
+Opening your profile also starts a background job that goes through up to 500 of your past games, newest first. The page counts along ("Learned from 212 of 500 games"), and the coach uses what is there so far. With one engine, 500 games take one to two hours the first time. After that, only new games are added.
+
+From these games, code works out your habits, compares the last 30 days with everything before, and keeps the 20 clearest examples of each weakness. This is used in three places:
+
+- **Explanations** connect a mistake to a habit: "You left a piece hanging 24 times, in 20 of your last 500 games. 14 of the 24 times were knight moves in the middlegame."
+- **The profile** shows each habit for all games and for the last 30 days, and whether it is getting better. A change only counts if it is larger than chance would explain.
+- **Your own puzzles** put you back into your own mistakes. Stockfish checks every move you try, and moves that are practically as good as the best one count too.
+
+### Does it work?
+
+Five coaches, one of them created from the sailor description above, reviewed the same 6 games of 2 real players, each with 500 analyzed games:
+
+| | `qwen3:4b-instruct` | `qwen3.5:9b-q4_K_M` |
+|---|---|---|
+| Answers | 95 | 95 |
+| Moves and squares named | 457 | 511 |
+| Not in the facts, as written by the model | 1 | 0 |
+| **Not in the facts, as shown to the student** | **0** | **0** |
+| Explanations with a fitting fact from the player's history | 40 | 40 |
+| ...that cite its number | 36 | 38 |
+| Answers that needed a second attempt, for any reason | 21 | 22 |
+| Sentences dropped | 6 | 14 |
+
+Most second attempts of the larger model had one reason: in character, it likes to speak as the opponent ("my bishop"). The small model sometimes broke a number apart ("28. or your moves"). Since this run, the validator rejects that, and the history is told in whole percentages.
 
 ## Why a human plays a move
 
@@ -281,6 +328,20 @@ Limits to know about:
 - The check of the study plan looks at numbers, not at every conclusion. "This shows you can handle sharp positions" can pass after a true statistic.
 - "Under 10% of the clock" needs clock times, so daily games do not count there.
 - An opening with 4 games is enough for the plan to mention it. That is a hint, not proof.
+
+### Coaches and history
+
+- **Your choice of coach is stored in the browser,** because the app has no accounts. The coaches themselves are in the database. On another device you start with the default coach.
+- **Catchphrases are rationed by code.** Told to use them "sometimes", both models used one in every answer. Now the prompt only contains one for every third explanation.
+- **Only habits that fit the move are passed on.** When the prompt listed the most frequent habits with every move, the models blamed them for unrelated mistakes.
+- **An explanation is written again if what it says about your history has changed,** for example after more games have been analyzed.
+- **The history runs with one engine,** so that a review you open meanwhile stays fast.
+- **There is no fine-tuned model per player.** The specification lists it as optional, for the case that everything else works and a player has 200 analyzed games. Facts in the prompt do the same job, can be checked, and are up to date after every game.
+
+Limits to know about:
+
+- The validator checks facts, not taste. A character can be repetitive or not very funny, above all with the small model.
+- A player with 500 games in one month has no earlier games to compare with, so no changes are shown.
 
 ### The human model
 
