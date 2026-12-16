@@ -115,13 +115,25 @@ class Coach:
         student_is_white: bool,
         relationship: Relationship = STRANGERS,
     ) -> AsyncIterator[Event]:
+        async for event in self.answer(await self.explain_task(game, ply, toolbox, student_is_white, relationship)):
+            yield event
+
+    async def explain_task(
+        self,
+        game: AnalyzedGame,
+        ply: int,
+        toolbox: ToolBox,
+        student_is_white: bool,
+        relationship: Relationship = STRANGERS,
+    ) -> Task:
+        """The prompt for an explanation. The training pipeline uses it too, so that a model learns from the same text."""
         sheet = await self._sheet(game, ply, student_is_white, relationship)
         persona = relationship.persona
         about_student = relationship.summary_for_a_move
         classification = game.review.moves[ply - 1].classification
         if classification == Classification.BRILLIANT:
             sheet["if_accepted"] = await toolbox.accepted_offers(ply)
-        task = Task(
+        return Task(
             kind="explain",
             prompt_version=prompts.explain_version(sheet),
             messages=[
@@ -146,8 +158,6 @@ class Coach:
             note_key=(game.game.id, ply, _side(student_is_white)),
             about_student=(*about_student, *sheet.get("player_history", [])),
         )
-        async for event in self._answer(task):
-            yield event
 
     async def summarize(
         self, game: AnalyzedGame, student_is_white: bool, relationship: Relationship = STRANGERS
@@ -175,7 +185,7 @@ class Coach:
             note_key=(game.game.id, 0, _side(student_is_white)),
             about_student=tuple(relationship.summary),
         )
-        async for event in self._answer(task):
+        async for event in self.answer(task):
             yield event
 
     async def study_plan(self, profile: Profile, relationship: Relationship = STRANGERS) -> AsyncIterator[Event]:
@@ -201,7 +211,7 @@ class Coach:
             persona=persona,
             note_key=(_fingerprint(sheet), 0, ""),
         )
-        async for event in self._answer(task):
+        async for event in self.answer(task):
             yield event
 
     async def chat(
@@ -238,7 +248,7 @@ class Coach:
             persona=persona,
             toolbox=toolbox,
         )
-        async for event in self._answer(task):
+        async for event in self.answer(task):
             yield event
 
     async def _sheet(
@@ -256,7 +266,8 @@ class Coach:
                 sheet["player_history"] = history
         return sheet
 
-    async def _answer(self, task: Task) -> AsyncIterator[Event]:
+    async def answer(self, task: Task) -> AsyncIterator[Event]:
+        """Verified sentences, or the note that was kept from the last time."""
         if note := self._load_note(task):
             yield Event("text", {"text": note})
             yield Event("done")

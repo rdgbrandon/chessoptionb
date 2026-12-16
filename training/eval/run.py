@@ -37,6 +37,7 @@ from app.coach import prompts  # noqa: E402
 from app.coach.citations import percents_in_digits  # noqa: E402
 from app.coach.coach import Coach  # noqa: E402
 from app.coach.factsheet import AnalyzedGame, move_sheet  # noqa: E402
+from app.coach.personas import DEFAULT_ID  # noqa: E402
 from app.coach.providers import create_provider  # noqa: E402
 from app.coach.providers.base import Message, Provider, ProviderError, Usage  # noqa: E402
 from app.coach.providers.ollama import OllamaProvider  # noqa: E402
@@ -323,7 +324,10 @@ async def main(arguments: argparse.Namespace) -> None:
         engines = EnginePool(settings(engine_pool_size=2), database)
         games, coach = Games(database, engines), Coach(NoModel(), database)
         examples = [
-            example for example in read_jsonl(EXAMPLES, Example) if example.split == "test" and example.task == "explain"
+            example
+            for example in read_jsonl(EXAMPLES, Example)
+            # Only the default coach: the comparison without a fact sheet has no character either.
+            if example.split == "test" and example.task == "explain" and example.coach == DEFAULT_ID
         ]
         # In a fixed random order, so that a smaller run uses a part of the same moves.
         random.Random(1).shuffle(examples)

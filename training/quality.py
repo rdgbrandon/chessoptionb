@@ -29,6 +29,7 @@ PRAISE = re.compile(
 BLAME = re.compile(r"\b(?:mistake|blunder\w*|inaccura\w+|error|bad move|poor (?:move|choice)|weak move|wrong)\b", re.IGNORECASE)
 # Praise that is about another move, or that is taken back.
 TURNED = re.compile(
+    r"\bbest (?:play|reply|choice for (?:them|your opponent))\b|"
     r"\b(?:better|would have|instead|but|however|although|though|looks?|seems?|could have|next time|always|usually)\b"
     r"|\bengine['’]s|\b(?:good|best|great|strong) (?:move|idea|choice|play) (?:is|was|for|needs|must|should|can)\b",
     re.IGNORECASE,
@@ -55,6 +56,6 @@ def contradicts(text: str, classification: Classification, played: str, best: st
         if classification in ERRORS:
             if PRAISE.search(claims) and not TURNED.search(claims) and not (best and best in claims):
                 return sentence.strip()
-        elif BLAME.search(claims) and (played in claims or re.search(r"\b(?:this|your) move\b", claims)):
+        elif BLAME.search(claims) and (played in claims or re.search(r"\b(?:this|your) move\b", claims, re.IGNORECASE)):
             return sentence.strip()
     return None

@@ -26,3 +26,7 @@ dist/
 # Vercel CLI
 .vercel
 .env.local
+
+# Training data, checkpoints and exported models
+training/data/
+training/output/

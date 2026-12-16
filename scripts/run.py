@@ -1,4 +1,4 @@
-"""Cross-platform task runner behind `make dev` and `make test`.
+"""Cross-platform task runner behind `make dev`, `make test` and `make eval`.
 
 Windows usually has no `make`, so the logic lives here and the Makefile only
 calls it. Uses the standard library only, and runs on Python 3.8+ so it can go
@@ -155,8 +155,15 @@ def test():
     sys.exit(backend or frontend)
 
 
+def evaluate():
+    """Arguments after `eval` go to training/eval/run.py."""
+    setup()
+    script = ROOT / "training" / "eval" / "run.py"
+    sys.exit(subprocess.call([str(VENV_PYTHON), "-X", "utf8", str(script), *sys.argv[2:]], cwd=str(ROOT)))
+
+
 if __name__ == "__main__":
-    commands = {"dev": dev, "test": test}
-    if len(sys.argv) != 2 or sys.argv[1] not in commands:
-        sys.exit("Usage: python scripts/run.py [dev|test]")
+    commands = {"dev": dev, "test": test, "eval": evaluate}
+    if len(sys.argv) < 2 or sys.argv[1] not in commands or (len(sys.argv) > 2 and sys.argv[1] != "eval"):
+        sys.exit("Usage: python scripts/run.py [dev|test|eval]")
     commands[sys.argv[1]]()

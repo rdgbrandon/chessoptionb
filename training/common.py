@@ -28,6 +28,8 @@ from app.db import Game  # noqa: E402
 from app.engine.stockfish import EnginePool  # noqa: E402
 
 DATA = ROOT / "training" / "data"
+# Checkpoints, the adapter and the merged model.
+OUTPUT = ROOT / "training" / "output"
 # Games and engine results, in the same tables as in the app.
 GAMES = DATA / "games.db"
 EXAMPLES = DATA / "examples.jsonl"
