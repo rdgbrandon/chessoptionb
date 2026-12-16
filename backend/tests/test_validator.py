@@ -56,6 +56,9 @@ def test_true_statements_pass(answer):
         ("The bishop gives a check.", "gives a check"),
         ("Your winning chances are 88%.", "88%"),
         ("You have a seven percent chance.", "“seven percent” instead of digits"),
+        ("You cannot castle because your king has already moved.", "king has already moved"),
+        ("You can't castle here.", "can't castle"),
+        ("Castling kingside is not legal.", "castling kingside is not legal"),
         ("The key points say so.", "the phrase “key points”"),
         ("This attacks my bishop.", "the phrase “my”"),
     ],
@@ -117,6 +120,13 @@ def test_a_move_in_a_fact_can_be_written_out_in_words():
     assert problems("The engine also likes moving your rook to d1.", facts) == []
     assert problems("The engine thinks moving to d1 is about as good.", facts) == []
     assert problems("The engine thinks moving to e1 is about as good.", facts) == ["e1"]
+
+
+def test_castling_rights_come_from_the_facts():
+    facts = Grounding()
+    facts.add_facts({"key_points": ["O-O is not a legal move here, because White's king has already left e1."]})
+    assert problems("You cannot castle, because your king has already moved.", facts) == []
+    assert problems("Your rook has moved to c1.", Grounding()) == ["c1"], "no claim about castling"
 
 
 def test_a_promoted_pawn_is_a_new_piece():

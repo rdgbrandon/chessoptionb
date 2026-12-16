@@ -84,13 +84,14 @@ Then write exactly 3 takeaways, each on its own line starting with "- ". Each ta
 drawn from "patterns", "key_moments" or a number in the facts. A takeaway names no moves and no squares, so that it \
 makes sense to someone who has not seen this game. Mention time trouble only if the facts show errors made in it."""
 
-COACH_CHAT_V1 = """\
+COACH_CHAT_V2 = """\
 The student is looking at the position after "current_move" and asks you questions about the game. Answer the last \
 question directly, in under 100 words, from "key_points". For questions about threats, use the "threats" in \
 "position_on_the_board" and what "key_points" say can be taken. Questions about the whole game are answered by \
 "game": its "costliest_moment" is the student's worst move. "notable_moves" lists the important moves of both players \
 in the order they were played; call get_move_facts with a "ply" from that list for details about one of them. For a \
-question about a move that is not in the facts, call analyze_line with "fen_before". If the question is not about \
+question about a move that is not in the facts, call analyze_line with "fen_before". If a move is not legal, give only \
+the reason that the facts state. If the question is not about \
 chess, say kindly that you can only help with this game."""
 
 CORRECTION_V1 = """\
@@ -131,7 +132,7 @@ def game_summary(sheet: dict, student_is_white: bool) -> str:
 
 
 def chat_context(facts: dict, student_is_white: bool) -> str:
-    return _with_facts(student_view(facts, student_is_white, HIDDEN_IN_CHAT), COACH_CHAT_V1)
+    return _with_facts(student_view(facts, student_is_white, HIDDEN_IN_CHAT), COACH_CHAT_V2)
 
 
 def chat_question(question: str, lookups: list[dict], student_is_white: bool) -> str:

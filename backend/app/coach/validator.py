@@ -68,6 +68,23 @@ TACTICS = [
     (re.compile(r"\b(?:check)?mat(?:e|es|ed|ing)\b(?!rial)", re.IGNORECASE), ("_mates_in_", "checkmate", "mate_in")),
 ]
 
+# Claims that castling is not possible, and why. These count in a negative sentence too.
+CASTLING_CLAIMS = [
+    (
+        re.compile(
+            r"\b(?:cannot|can['’]t|could(?: not|n['’]t)) castle\b"
+            r"|\bcastling[^.]* (?:is|was) (?:not (?:a )?(?:legal|allowed|possible)|illegal|impossible)\b",
+            re.IGNORECASE,
+        ),
+        ("O is not a legal move",),
+    ),
+    (
+        # Not "your rook has moved to c1".
+        re.compile(r"\b(?:king|rook) (?:has|had) (?:already )?(?:moved|left)\b(?! (?:to|from)\b)", re.IGNORECASE),
+        ("has already left", "has already moved"),
+    ),
+]
+
 PERCENTAGE = re.compile(r"(\d+(?:\.\d+)?)\s?(?:%|percent)")
 # "seven percent" cannot be compared with the facts.
 SPELLED_OUT = re.compile(r"\b[a-z-]+ percent\b", re.IGNORECASE)
@@ -242,6 +259,10 @@ def check(text: str, grounding: Grounding, earlier: str = "") -> Check:
         found.unverified_claims.append(f"“{match[0]}” instead of digits")
     for match in LEAKS.finditer(text):
         found.unverified_claims.append(f"the phrase “{match[0]}”")
+    for pattern, evidence in CASTLING_CLAIMS:
+        for match in pattern.finditer(text):
+            if not any(needle in grounding.text for needle in evidence):
+                found.unverified_claims.append(match[0].lower())
     for sentence in sentences(text):
         if NEGATION.search(sentence):
             continue  # "It is not pinned" claims no tactic.

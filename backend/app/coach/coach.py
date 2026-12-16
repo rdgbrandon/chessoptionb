@@ -12,6 +12,7 @@ from sqlmodel import Session
 
 from app.analysis.classify import Classification
 from app.analysis.key_moments import key_moments
+from app.analysis.words import why_illegal
 from app.coach import prompts
 from app.coach.factsheet import AnalyzedGame, game_sheet, moment, move_sheet, notable_moves
 from app.coach.key_points import threats
@@ -26,6 +27,13 @@ MAX_TOOL_ROUNDS = 3
 # Earlier chat turns sent along with a question.
 CHAT_HISTORY = 6
 MAX_LOOKUPS = 2
+# "castled queenside", "castle", "long castling"
+CASTLING = re.compile(
+    r"\bcastl\w*(?:\s+(?:on\s+the\s+|to\s+the\s+)?(king|queen|short|long))?|\b(king|queen|short|long)(?:\s?side)?\s+(?=castl)",
+    re.IGNORECASE,
+)
+CASTLING_MOVES = {"king": "O-O", "short": "O-O", "queen": "O-O-O", "long": "O-O-O"}
+THE_OPPONENT = re.compile(r"\b(?:opponent|they|them)\b", re.IGNORECASE)
 NO_VERIFIED_ANSWER = "The coach could not give an answer that matches the engine's facts. Try again."
 
 
@@ -121,7 +129,7 @@ class Coach:
         rules = prompts.system_prompt(game.rating(student_is_white))
         task = Task(
             kind="chat",
-            prompt_version="COACH_CHAT_V1",
+            prompt_version="COACH_CHAT_V2",
             messages=[
                 Message("system", f"{rules}\n\n{prompts.chat_context(facts, student_is_white)}"),
                 *(Message(turn.role, turn.content) for turn in earlier),
@@ -275,22 +283,33 @@ async def _lookups(game: AnalyzedGame, ply: int, question: str, toolbox: ToolBox
     asked = {}
     for match in moves_in(question):
         asked.setdefault(match[0], move_number(question, match))
+    if castling := [(match[1] or match[2] or "").lower() for match in CASTLING.finditer(question)]:
+        for san in [CASTLING_MOVES[wing] for wing in castling if wing] or ["O-O", "O-O-O"]:
+            asked.setdefault(san, None)
+    student_asks_for = toolbox.student_is_white != bool(THE_OPPONENT.search(question))
     found = []
     for san, number in list(asked.items())[:MAX_LOOKUPS]:
+        # Both players can castle in the same position or game, so the question has to say who is meant.
+        sides = [student_asks_for] if normalize(san) in ("O-O", "O-O-O") else chess.COLORS
         played = [
             index for index, move in enumerate(game.moves_san, start=1)
-            if normalize(move) == normalize(san) and number in (None, (index + 1) // 2)
+            if normalize(move) == normalize(san) and number in (None, (index + 1) // 2) and (index % 2 == 1) in sides
         ]
         if ply in played:
             continue  # The facts about the current move are there already.
-        board = next((board for board in game.positions[max(ply - 1, 0) : ply + 1] if _is_legal(board, san)), None)
+        boards = [board for board in game.positions[max(ply - 1, 0) : ply + 1] if board.turn in sides]
+        board = next((board for board in boards if _is_legal(board, san)), None)
         if played and (number or not board):
             nearest = min(played, key=lambda index: abs(index - ply))
             found.append(move_sheet(game, nearest, toolbox.student_is_white))
-        elif board:
-            found.append({"fen": board.fen(), **await toolbox.line(board.copy(), [san])})
-        elif not SQUARE.fullmatch(san):
-            found.append({"key_points": [f"{san} is not a legal move in this position."]})
+        if played and number:
+            continue
+        if board:
+            legal = f"{san} is a legal move here."  # The question may say otherwise.
+            found.append({"fen": board.fen(), "legal": legal, **await toolbox.line(board.copy(), [san])})
+        elif boards and not SQUARE.fullmatch(san):
+            own = next((board for board in boards if board.turn == toolbox.student_is_white), boards[0])
+            found.append({"key_points": [f"{san} is not a legal move here, because {why_illegal(own, san)}."]})
     return found
 
 

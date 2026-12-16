@@ -3,7 +3,7 @@
 import chess
 
 from app.analysis.motifs import find_motifs
-from app.analysis.words import describe_move
+from app.analysis.words import describe_move, why_illegal
 from app.coach.key_points import offered_captures
 from app.coach.factsheet import AnalyzedGame, line_facts, move_sheet, score
 from app.coach.providers.base import Tool
@@ -94,7 +94,7 @@ class ToolBox:
             try:
                 move = board.parse_san(str(san))
             except ValueError as error:
-                raise ValueError(f"{san} is not a legal move here.") from error
+                raise ValueError(f"{san} is not a legal move here, because {why_illegal(board, str(san))}.") from error
             in_words.append(describe_move(board, move))
             board.push(move)
         result = {"moves_san": list(moves_san[:MAX_LINE_MOVES]), "in_words": in_words}

@@ -273,6 +273,35 @@ def test_an_impossible_move_in_the_question_is_named_as_such(database):
     assert shown(ask(ScriptedModel([answer]), database, "Why not Qh8?")) == answer
 
 
+def question_to_model(database, question: str, move: str = "10.Nd5") -> str:
+    """What the model is asked, together with the engine's facts about the moves in the question."""
+    model = ScriptedModel(["That is a good question."])
+    ask(model, database, question, move=move)
+    return model.requests[0][-1].content
+
+
+@pytest.mark.parametrize("question", ["What if I had castled queenside here?", "Was long castling possible?"])
+def test_castling_may_be_asked_about_in_words(database, question):
+    asked = question_to_model(database, question)
+    assert "O-O-O is not a legal move here, because your king has already left e1." in asked
+    assert '"O-O is' not in asked, "only the side in question"
+
+
+def test_castling_of_the_opponent_is_a_different_question(database):
+    assert '"moved_by": "opponent of the student"' in question_to_model(database, "Why did my opponent castle?")
+
+
+def test_a_player_who_has_castled_cannot_castle_again(database):
+    asked = question_to_model(database, "Why can't I castle kingside?")
+    assert "Your king castles kingside" in asked
+    assert "O-O is not a legal move here, because your king has already left e1." in asked
+
+
+def test_a_question_may_be_wrong_about_what_is_legal(database):
+    asked = question_to_model(database, "Why can't I play dxe5?")
+    assert "dxe5 is a legal move here." in asked
+
+
 def test_earlier_turns_are_part_of_the_conversation(database):
     model = ScriptedModel(["Because your bishop was in danger."])
     ask(model, database, "Why?", ChatTurn(role="user", content="Was it bad?"), ChatTurn(role="assistant", content="Yes."))
@@ -313,7 +342,7 @@ def test_a_line_may_end_the_game():
 @pytest.mark.parametrize(
     ("name", "args", "error"),
     [
-        ("analyze_line", {"fen": START, "moves_san": ["Ke2"]}, "Ke2 is not a legal move here."),
+        ("analyze_line", {"fen": START, "moves_san": ["Ke2"]}, "Ke2 is not a legal move here, because White's pawn on e2 is in the way."),
         ("analyze_line", {"fen": START}, "'moves_san' is missing"),
         ("analyze_position", {"fen": "nonsense"}, "fen"),
         ("analyze_position", {"fen": "8/8/8/8/8/8/8/8 w - - 0 1"}, "not a legal position"),

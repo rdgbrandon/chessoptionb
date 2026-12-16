@@ -39,6 +39,66 @@ def purposes(board: chess.Board, move: chess.Move) -> list[str]:
     return list(_purposes(board, move))
 
 
+def why_illegal(board: chess.Board, san: str) -> str:
+    """The reason why the side to move cannot play `san`. Left to find one alone, a language model makes it up."""
+    if san.rstrip("+#").replace("0", "O") in ("O-O", "O-O-O"):
+        return _why_no_castling(board, kingside=san.count("-") == 1)
+    if not (parts := chess.SAN_REGEX.match(san)):
+        return "this is not how a move is written"
+
+    letter, file, rank, square, _ = parts.groups()
+    side, target = board.turn, chess.parse_square(square)
+    if board.color_at(target) == side:
+        return f"{_owned(board, target)} is in the way"
+    piece = chess.PIECE_SYMBOLS.index(letter.lower()) if letter else chess.PAWN
+    if piece == chess.PAWN:
+        file = file or square[0]  # "d5" is never a capture.
+    moves = [
+        move for move in board.pseudo_legal_moves
+        if move.to_square == target and board.piece_type_at(move.from_square) == piece
+        and (file or "") + (rank or "") in ("", *_names(move.from_square))
+    ]
+    if not moves:
+        return f"{_side(side)}'s {chess.piece_name(piece)} cannot get to {square} in one move"
+    if legal := [move for move in moves if board.is_legal(move)]:
+        return "it does not say which piece the pawn becomes" if legal[0].promotion else "more than one piece could make it"
+    if piece == chess.KING:
+        return f"{_attacker(board, target)} attacks {square}"
+    return f"{_side(side)}'s king would be in check"
+
+
+def _names(square: chess.Square) -> tuple[str, str, str]:
+    name = chess.square_name(square)
+    return name, name[0], name[1]
+
+
+def _why_no_castling(board: chess.Board, kingside: bool) -> str:
+    side, rank = board.turn, 0 if board.turn == chess.WHITE else 7
+    king, rook = chess.square(4, rank), chess.square(7 if kingside else 0, rank)
+    if board.king(side) != king:
+        return f"{_side(side)}'s king has already left {chess.square_name(king)}"
+    if board.piece_at(rook) != chess.Piece(chess.ROOK, side):
+        return f"{_side(side)}'s rook is no longer on {chess.square_name(rook)}"
+    if not board.castling_rights & chess.BB_SQUARES[rook]:
+        return f"{_side(side)}'s king or rook has already moved"
+    if blockers := [_owned(board, square) for square in chess.SquareSet.between(king, rook) if board.piece_at(square)]:
+        names = ", ".join(blockers[:-1]) + " and " * (len(blockers) > 1) + blockers[-1]
+        return f"{names} {'is' if len(blockers) == 1 else 'are'} between the king and the rook"
+    if board.is_check():
+        return f"{_side(side)}'s king is in check"
+    crossed, lands = (chess.square(file, rank) for file in ((5, 6) if kingside else (3, 2)))
+    if board.is_attacked_by(not side, crossed):
+        return f"{_side(side)}'s king would pass {chess.square_name(crossed)}, which {_attacker(board, crossed)} attacks"
+    return f"{_attacker(board, lands)} attacks {chess.square_name(lands)}"
+
+
+def _attacker(board: chess.Board, target: chess.Square) -> str:
+    """One piece of the other side that attacks the square, seen as if the king had already left its place."""
+    without_king = board.copy(stack=False)
+    without_king.remove_piece_at(board.king(board.turn))
+    return _owned(board, min(without_king.attackers(not board.turn, target), key=lambda square: value_at(board, square) or 100))
+
+
 def _purposes(board: chess.Board, move: chess.Move) -> Iterator[str]:
     side = board.turn
     after = board.copy(stack=False)
