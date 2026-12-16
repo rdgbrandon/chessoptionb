@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Coach } from '../api'
+import type { Coach, Features } from '../api'
 import App from '../App'
 import GameViewer from '../components/GameViewer'
 import { CoachesProvider } from '../hooks/useCoaches'
@@ -20,6 +20,12 @@ const SAILOR: Coach = {
   name: 'Captain Brine',
   focus: ['tactics'],
 }
+
+const features = (provider: string, model: string): Features => ({
+  human_model: false,
+  language_model: { provider, model, is_ready: true },
+  accepts_key: true,
+})
 
 /** Answers by method and path. A missing one behaves like a stopped backend. */
 let answers: Record<string, { status?: number; body: unknown } | undefined>
@@ -117,30 +123,28 @@ describe('the coaches page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Ollama is not running.')
   })
 
-  it('asks which API key the user has and says where to put it', async () => {
-    answers['GET /api/features'] = { body: { human_model: false, language_model: { provider: 'ollama', model: 'qwen' } } }
+  it('lets the user exchange the local model for an API key', async () => {
+    answers['GET /api/features'] = { body: features('ollama', 'qwen') }
     const user = renderCoaches()
     const section = within(await screen.findByRole('region', { name: "The coach's language model" }))
     expect(section.getByText(/runs on your own computer/)).toBeVisible()
 
-    await user.click(section.getByRole('button', { name: 'Use my own API key' }))
-    await user.click(section.getByRole('radio', { name: 'Google (Gemini)' }))
+    await user.click(section.getByRole('button', { name: 'Enter an API key' }))
+    await user.click(section.getByRole('radio', { name: /Anthropic/ }))
+    await user.type(section.getByLabelText('Your Anthropic API key'), 'sk-ant-1')
+    answers['PUT /api/api-key'] = { body: {} }
+    answers['GET /api/features'] = { body: features('anthropic', 'claude') }
+    await user.click(section.getByRole('button', { name: 'Save key' }))
 
-    expect(section.getByRole('heading', { name: 'Where to put your Google key' })).toBeVisible()
-    expect(section.getByText(/API_VENDOR=gemini\s+GEMINI_API_KEY=your-key/)).toBeVisible()
-    await user.click(section.getAllByRole('button', { name: 'Copy' })[0]!)
-    expect(await navigator.clipboard.readText()).toBe('LLM_PROVIDER=api\nAPI_VENDOR=gemini\nGEMINI_API_KEY=your-key')
-
-    await user.click(section.getByRole('radio', { name: 'Anthropic (Claude)' }))
-    expect(section.getByText(/ANTHROPIC_API_KEY=your-key/)).toBeVisible()
-    expect(section.queryByText(/GEMINI_API_KEY/)).toBeNull()
-    expect(section.queryByRole('textbox'), 'the key itself never goes into the browser').toBeNull()
+    const after = within(await screen.findByRole('region', { name: "The coach's language model" }))
+    expect(await after.findByText(/The answers come from/)).toHaveTextContent('claude')
+    expect(requests).toContainEqual({ call: 'PUT /api/api-key', body: { vendor: 'anthropic', key: 'sk-ant-1' } })
+    expect(after.queryByRole('form')).toBeNull()
+    expect(after.getByRole('button', { name: 'Use another API key' })).toBeVisible()
   })
 
-  it('only names a hosted model', async () => {
-    answers['GET /api/features'] = {
-      body: { human_model: false, language_model: { provider: 'gemini', model: 'gemini-3.5-flash-lite' } },
-    }
+  it('only names the model on a public site', async () => {
+    answers['GET /api/features'] = { body: { ...features('gemini', 'gemini-3.5-flash-lite'), accepts_key: false } }
     renderCoaches()
     const section = within(await screen.findByRole('region', { name: "The coach's language model" }))
     expect(section.getByText(/The answers come from/)).toHaveTextContent('gemini-3.5-flash-lite')

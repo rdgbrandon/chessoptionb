@@ -36,8 +36,20 @@ export interface GameDetail {
 export interface Features {
   human_model: boolean
   /** What writes the coach's answers. */
-  language_model: { provider: string; model: string }
+  language_model: LanguageModel
+  /** Whether an API key can be entered in the browser. A public site does not allow it. */
+  accepts_key: boolean
 }
+
+export interface LanguageModel {
+  provider: string
+  model: string
+  /** False as long as a hosted model has no API key. */
+  is_ready: boolean
+}
+
+/** Companies whose models can write the answers. */
+export type Vendor = 'gemini' | 'anthropic' | 'openai'
 
 /** What players of the mover's level would play, according to Maia-3. Shares go from 0 to 1. */
 export interface HumanMove {
@@ -55,7 +67,7 @@ export interface HumanMove {
   top_squares: string[]
 }
 
-const BACKEND_DOWN = 'The backend is not responding. Start it with “make dev”, then try again.'
+const BACKEND_DOWN = 'The backend is not responding. Start the app again, then reload this page.'
 
 /** GET a JSON resource. Rejects with an Error whose message can be shown to the user. */
 export const getJson = <T>(path: string, signal?: AbortSignal) => requestJson<T>(path, { signal })
@@ -80,6 +92,10 @@ export const playerGamesUrl = (username: string) => `${playerUrl(username)}/game
 export const gameUrl = (id: string) => `/api/games/${encodeURIComponent(id)}`
 export const humanMoveUrl = (gameId: string, ply: number) => `${gameUrl(gameId)}/moves/${ply}/human`
 export const FEATURES_URL = '/api/features'
+
+/** Try an API key out, and use it from now on if it works. */
+export const saveApiKey = (vendor: Vendor, key: string) =>
+  sendJson<LanguageModel>('PUT', '/api/api-key', { vendor, key })
 
 export type Classification =
   | 'brilliant'

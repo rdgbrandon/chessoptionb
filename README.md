@@ -10,69 +10,64 @@ Enter a Chess.com username, pick one of the latest 20 games, and you get:
 - **Coaching that knows you:** the coach learns from up to 500 of your past games, connects a mistake to your habits, and gives you your own mistakes back as puzzles.
 - **The human view** (optional): what other players of your level would have played, and which pieces draw them to it.
 
-The coach runs on a local model by default, so it needs no account and no API key. [CLAUDE.md](CLAUDE.md) has the full specification.
+The coach uses a hosted model through your own API key, and Google offers one for free. It can also run [on your own computer](#without-an-api-key-a-local-model), without any key. [CLAUDE.md](CLAUDE.md) has the full specification.
 
 **In this file:** [Run it](#run-it) · [How it is built](#how-it-is-built) · [How the coach stays truthful](#how-the-coach-stays-truthful) · [How the prompts are designed](#how-the-prompts-are-designed) · [Evaluation at a glance](#evaluation-at-a-glance) · [The player profile](#the-player-profile) · [Coaches and history](#coaches-with-a-character-who-know-your-games) · [The human view](#why-a-human-plays-a-move) · [The fine-tuned model](#the-fine-tuned-model) · [Design decisions](#design-decisions) · [Known limitations](#known-limitations)
 
 ## Run it
 
-Everything runs on your own computer, including the coach's language model. You need no account and no API key. If you have a key, you can [use it instead](#with-your-own-api-key).
+One command starts the app. The first page then asks for an API key, because the coach's words come from an AI model. Take the one from **Google: it has a free plan**, which is enough for normal use.
 
-### With Docker (easiest)
+### With Docker (recommended)
 
-Install [Docker](https://www.docker.com/products/docker-desktop/) and start it. You need about 15 GB of free disk space. Then:
+Install [Docker](https://www.docker.com/products/docker-desktop/) and start it. Download the project once:
 
 ```
-git clone https://github.com/rdgbrandon/chessoptionb.git
+git clone -b main https://github.com/rdgbrandon/chessoptionb.git
 cd chessoptionb
+```
+
+Then start it with this command, now and every other time:
+
+```
 docker compose up --build
 ```
 
-Open http://localhost:5173. If you have no Chess.com account at hand, use **Try it with erik** on the start page.
+1. Open http://localhost:5173. The first start takes a few minutes.
+2. Choose **Google** and follow the link to [Google AI Studio](https://aistudio.google.com/apikey). Sign in, create an API key and copy it.
+3. Paste the key into the app and click **Save key**. The app tries it out at once and remembers it.
 
-The first start downloads the language model (2.5 GB). Reviews already work in the meantime, and the coach follows when the terminal says "The coach is ready." If a download breaks off, run the last command again.
-
-By default, the model runs on the processor. These variants are faster:
-
-| Your computer | Command |
-|---|---|
-| NVIDIA graphics card | `docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build` |
-| Mac, or Ollama is already installed | `docker compose -f docker-compose.yml -f docker-compose.own-ollama.yml up --build` |
-
-The second one uses the [Ollama](https://ollama.com/download) on your computer, so download the model there first: `ollama pull qwen3:4b-instruct`. On Linux, Ollama must also accept connections from containers: start it with `OLLAMA_HOST=0.0.0.0`.
+That's all. If you have no Chess.com account at hand, use **Try it with erik** on the start page.
 
 ### Without Docker
 
-Install these four programs:
+Install these three programs:
 
 - Python 3.11 or newer
 - Node.js 22.12 or newer
-- [Ollama](https://ollama.com/download)
 - [Stockfish](https://stockfishchess.org/download/) 16 or newer: `winget install Stockfish.Stockfish` on Windows, `brew install stockfish` on a Mac, `sudo apt install stockfish` on Ubuntu or Debian
 
-Then run this in the project's folder:
+Then run one command in the project's folder:
 
 ```
-python scripts/run.py dev
+python scripts/run.py
 ```
 
-On a Mac or Linux, the command may be `python3`. `make dev` does the same. The first start installs the dependencies, finds Stockfish and downloads the language model. Then open http://localhost:5173.
+On a Mac or Linux, the command may be `python3`. `make dev` does the same. It installs the dependencies, starts the app, and opens the page that asks for the key.
 
-### With your own API key
+### About the API key
 
-A hosted model needs no large download and no graphics card, but the vendor may charge for the answers. Which key do you have?
-
-| Key from | Lines for `.env` | Model, unless you set `API_MODEL` |
+| Key from | Cost | Model |
 |---|---|---|
-| [Anthropic](https://platform.claude.com/settings/keys) (Claude) | `LLM_PROVIDER=api`<br>`API_VENDOR=anthropic`<br>`ANTHROPIC_API_KEY=your-key` | `claude-opus-5-5` |
-| [OpenAI](https://platform.openai.com/api-keys) (ChatGPT) | `LLM_PROVIDER=api`<br>`API_VENDOR=openai`<br>`OPENAI_API_KEY=your-key` | `gpt-6-luna` |
-| [Google](https://aistudio.google.com/apikey) (Gemini) | `LLM_PROVIDER=api`<br>`API_VENDOR=gemini`<br>`GEMINI_API_KEY=your-key` | `gemini-3.5-flash-lite` |
+| [Google](https://aistudio.google.com/apikey) (Gemini), **recommended** | free plan with a daily limit | `gemini-3.5-flash-lite` |
+| [Anthropic](https://platform.claude.com/settings/keys) (Claude) | paid per answer | `claude-opus-5-5` |
+| [OpenAI](https://platform.openai.com/api-keys) (ChatGPT) | paid per answer | `gpt-6-luna` |
 
-1. In the project's folder, copy `.env.example` and name the copy `.env`, unless the file is already there.
-2. Put the three lines for your key at the end of `.env`.
-3. Start the app. With Docker, this command leaves out the local model: `docker compose -f docker-compose.yml -f docker-compose.api-key.yml up --build`. Without Docker, it is `python scripts/run.py dev` as before.
-
-The app itself explains this too: open **Choose your coach** and click **Use my own API key**. Keep the key in `.env` only. Git ignores that file, so the key does not end up on GitHub.
+- **Where it is kept:** in the file `.env` in the project's folder, which Git ignores. With Docker, it is in Docker's storage for this app. The key is only sent to the company it belongs to.
+- **Changing it:** open **Choose your coach** and click **Use another API key**.
+- **Without a key:** click **Continue without the coach**. Reviews, statistics and puzzles work as usual.
+- **By hand:** you can also put the key into `.env`, see [.env.example](.env.example). `API_MODEL` chooses a different model. With Docker, a key that was entered in the app comes first.
+- **What Google's free plan means:** you must be 18 or older. Outside the EEA, Switzerland and the UK, Google may use what the app sends to improve its products. If you offer the app to other people in those countries, Google requires the paid plan ([terms](https://ai.google.dev/gemini-api/terms)).
 
 ### Settings
 
@@ -83,9 +78,23 @@ The app works without any changes. To adjust something, edit `.env` and start th
 - `PROFILE_GAMES`: how many of the latest games the profile covers (50 unless you change it).
 - `HISTORY_GAMES`: how many games the coach learns from in the background (500 unless you change it, 0 turns it off).
 
-### The coach's language model
+### Without an API key: a local model
 
-Everything except the coach works without a language model. To use a different one, set `OLLAMA_MODEL`; the next start downloads it.
+The coach can also use a language model on your own computer. Your questions then stay there, but it needs a large download and is slow without a graphics card.
+
+**With Docker**, use one of these commands instead. You need about 15 GB of free disk space.
+
+| Your computer | Command |
+|---|---|
+| Any | `docker compose -f docker-compose.yml -f docker-compose.local.yml up --build` |
+| NVIDIA graphics card | `docker compose -f docker-compose.yml -f docker-compose.local.yml -f docker-compose.gpu.yml up --build` |
+| Mac, or Ollama is already installed | `docker compose -f docker-compose.yml -f docker-compose.own-ollama.yml up --build` |
+
+The first two download the model on the first start. Reviews already work in the meantime, and the coach follows when the terminal says "The coach is ready." If a download breaks off, run the command again. The third one uses the [Ollama](https://ollama.com/download) on your computer, so download the model there first: `ollama pull qwen3:4b-instruct`. On Linux, Ollama must also accept connections from containers: start it with `OLLAMA_HOST=0.0.0.0`.
+
+**Without Docker**, install [Ollama](https://ollama.com/download), set `LLM_PROVIDER=ollama` in `.env` and start the app again. It downloads the model by itself.
+
+To use a different model, set `OLLAMA_MODEL`:
 
 | Model (`OLLAMA_MODEL`) | Download | Memory | Time per explanation with a graphics card* |
 |---|---|---|---|
@@ -111,7 +120,7 @@ Every move in the review then has a **Human view** button, and the coach mention
 | `PORT` | `8000`, the port the backend listens on |
 | `DATABASE_URL` | a Postgres database, such as Neon from the Vercel Marketplace. Vercel's disk is temporary, so a SQLite file would lose the games. |
 | `LLM_PROVIDER` | `api`, because Vercel cannot reach the Ollama on your computer |
-| `API_VENDOR` and its key | as described above. Keep the key in Vercel only. |
+| `API_VENDOR` and its key | `gemini` and `GEMINI_API_KEY`, for example. Keep the key in Vercel only. Without `KEY_FILE`, nobody can enter or change a key on the site. |
 
 Two more settings matter for a public site:
 
@@ -454,7 +463,7 @@ All steps are in `training/`:
 
 The training examples also contain 192 short answers about the purpose of a move. They come from code, not from a model. Training, progress checks and tests use different games, so that the model is not tested on a game it knows.
 
-To use the model, run these steps in the environment of `training/requirements.txt`, then set `OLLAMA_MODEL=chess-coach-qwen` in `.env`. The model itself is not part of this repository.
+To use the model, run these steps in the environment of `training/requirements.txt`, then set `LLM_PROVIDER=ollama` and `OLLAMA_MODEL=chess-coach-qwen` in `.env`. The model itself is not part of this repository.
 
 ### Is it better?
 
@@ -504,8 +513,8 @@ With the fact sheet, the same model made none of these mistakes.
 
 ### The coach
 
-- **A local model comes first.** The specification starts with a hosted model. This project uses a local one by default, so it runs without an account or costs, and your questions stay on your computer. Of the hosted options, only Google Gemini has been tested against the real service; Anthropic and OpenAI only against simulated servers.
-- **The app never asks for an API key.** It explains where the key goes, which is the `.env` file. A key typed into a web page could end up in the browser's memory or in a log.
+- **An API key comes first, a local model second.** A key needs no large download and no graphics card, and Google's is free. The local model remains for those who want to keep everything on their computer. Of the hosted options, only Google Gemini has been tested against the real service; Anthropic and OpenAI only against simulated servers.
+- **The app asks for the key in the browser,** because editing a hidden file is the step where most people would give up. The page sends the key to the backend on the same computer, which tries it out, saves it in a file and never gives it back. Other websites cannot use this, a public site has it switched off, and Docker only opens the app to your own computer.
 - **Other moves of the game must be named with their number.** The specification allows any move of the game. That let "Qh5 was better" pass, just because Qh5 was played 20 moves later.
 - **Explanations cannot call tools.** Their fact sheet is complete, and small models call tools when they don't need to. Only the chat has them.
 - **Answers appear sentence by sentence,** not word by word, because only a whole sentence can be checked. If a retry is needed, the text starts over.

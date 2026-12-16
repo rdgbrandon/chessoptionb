@@ -99,6 +99,7 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (url: string) => {
       if (url === '/api/coaches') return new Response('[]')
+      if (url === '/api/features') throw new TypeError('Failed to fetch')
       const path = url.replace('/api/players/alice/', '')
       if (path === 'history') {
         const history = histories.length > 1 ? histories.shift() : histories[0]

@@ -1,6 +1,7 @@
 """The start script: finding Stockfish and downloading the coach's language model."""
 
 import importlib.util
+import io
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -92,10 +93,29 @@ def test_a_model_that_is_there_is_not_downloaded_again(env_file, ollama, model):
     assert ollama.pulled == []
 
 
-def test_a_hosted_model_needs_no_ollama(env_file, ollama, capsys):
-    env_file.write_text(ollama.settings.replace("=ollama", "=api") + "OLLAMA_MODEL=large:9b\n")
+@pytest.mark.parametrize("provider", ["=api", "="])
+def test_a_hosted_model_needs_no_ollama(env_file, ollama, capsys, provider):
+    env_file.write_text(ollama.settings.replace("=ollama", provider) + "OLLAMA_MODEL=large:9b\n")
     run.prepare_model(env_file)
     assert ollama.pulled == [] and capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("has_key", [True, False])
+def test_the_browser_opens_if_the_coach_needs_a_key(monkeypatch, has_key):
+    answers = [OSError("not up yet"), io.BytesIO(json.dumps({"language_model": {"is_ready": has_key}}).encode())]
+
+    def answer(*_, **__):
+        result = answers.pop(0)
+        if isinstance(result, OSError):
+            raise result
+        return result
+
+    opened = []
+    monkeypatch.setattr(run.urllib.request, "urlopen", answer)
+    monkeypatch.setattr(run.time, "sleep", lambda _: None)
+    monkeypatch.setattr(run.webbrowser, "open", opened.append)
+    run.ask_for_key()
+    assert opened == ([] if has_key else ["http://localhost:5173"])
 
 
 def test_the_app_starts_without_the_model(env_file, ollama, capsys):
@@ -104,6 +124,6 @@ def test_the_app_starts_without_the_model(env_file, ollama, capsys):
     run.prepare_model(env_file)
     assert "no such model" in capsys.readouterr().out
 
-    env_file.write_text("OLLAMA_URL=http://127.0.0.1:9\n")
+    env_file.write_text("LLM_PROVIDER=ollama\nOLLAMA_URL=http://127.0.0.1:9\n")
     run.prepare_model(env_file)
     assert "ollama.com/download" in capsys.readouterr().out

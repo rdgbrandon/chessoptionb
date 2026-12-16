@@ -33,6 +33,9 @@ Style: {audience} Speak to the student as "you" and to nobody else. Write plain 
 bold text, JSON or field names. Write numbers as digits, such as 51%. Never mention "the facts" or "key points"; just \
 say what is true on the board."""
 
+# For a new API key: the shortest answer shows that it works.
+CHECK_KEY_V1 = "Answer with the single word OK."
+
 AUDIENCES_V1 = [
     (1000, "The student is a beginner rated {rating}. Use everyday words and short sentences, and no chess jargon."),
     (1800, "The student is a club player rated {rating}. Common chess terms are fine."),

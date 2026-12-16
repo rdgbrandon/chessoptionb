@@ -1,4 +1,4 @@
-"""Cross-platform task runner behind `make dev`, `make test` and `make eval`.
+"""Cross-platform task runner: `python scripts/run.py` starts the app. Also behind `make dev`, `make test` and `make eval`.
 
 Windows usually has no `make`, so the logic lives here and the Makefile only
 calls it. Uses the standard library only, and runs on Python 3.8+ so it can go
@@ -12,8 +12,10 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
+import webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -21,6 +23,7 @@ BACKEND = ROOT / "backend"
 FRONTEND = ROOT / "frontend"
 VENV = BACKEND / ".venv"
 WINDOWS = os.name == "nt"
+APP = "http://localhost:5173"
 VENV_PYTHON = VENV / ("Scripts/python.exe" if WINDOWS else "bin/python")
 
 # Where installers put Stockfish. A terminal that was open during the installation may not know the place yet.
@@ -83,8 +86,8 @@ def find_stockfish(env_file):
 
 
 def prepare_model(env_file):
-    """Download the coach's language model if Ollama does not have it yet. The rest of the app works without it."""
-    if setting("LLM_PROVIDER", env_file) not in ("", "ollama"):
+    """Download the local language model if it is in use and Ollama does not have it yet."""
+    if setting("LLM_PROVIDER", env_file) != "ollama":
         return
     url = (setting("OLLAMA_URL", env_file) or "http://localhost:11434").rstrip("/")
     model = setting("OLLAMA_MODEL", env_file) or "qwen3:4b-instruct"
@@ -93,17 +96,16 @@ def prepare_model(env_file):
             installed = {entry["name"] for entry in json.load(response)["models"]}
     except (OSError, ValueError, KeyError):
         print(
-            f"\nThe coach needs Ollama, and it does not answer at {url}.\n"
+            f"\nThe local language model needs Ollama, and it does not answer at {url}.\n"
             "Install it from https://ollama.com/download or start it, then run this again.\n"
-            "Until then, everything except the coach works. Do you have an API key of your own? Then open\n"
-            "http://localhost:5173/coaches and click \"Use my own API key\".",
+            f"An API key is easier: enter one at {APP}/coaches. Everything except the coach works without both.",
             flush=True,
         )
         return
     if model in installed or model + ":latest" in installed:
         return
 
-    print(f"Downloading the coach's language model {model}. This happens once and can take a while.", flush=True)
+    print(f"Downloading the local language model {model}. This happens once and can take a while.", flush=True)
     request = urllib.request.Request(url + "/api/pull", json.dumps({"model": model}).encode(), method="POST")
     shown = -1
     try:
@@ -191,6 +193,21 @@ def stop(process):
     process.wait()
 
 
+def ask_for_key():
+    """Once the app answers, open it in the browser if the coach still needs an API key. The page asks for it."""
+    for _ in range(120):
+        try:
+            with urllib.request.urlopen(APP + "/api/features", timeout=5) as response:
+                needs_key = not json.load(response)["language_model"]["is_ready"]
+        except (OSError, ValueError):
+            time.sleep(0.5)
+            continue
+        if needs_key:
+            print(f"\nThe coach needs an API key. Enter it at {APP}, which opens now. Google has a free one.\n", flush=True)
+            webbrowser.open(APP)
+        return
+
+
 def dev():
     setup()
     env_file = ROOT / ".env"
@@ -208,12 +225,14 @@ def dev():
     server = f"{VENV_PYTHON.relative_to(BACKEND)} -m uvicorn app.main:app --port 8000"
     # Run Vite through node directly: the npm shim would outlive us on Windows.
     vite = FRONTEND / "node_modules" / "vite" / "bin" / "vite.js"
+    environment = {"KEY_FILE": str(env_file), **({"STOCKFISH_PATH": stockfish} if stockfish else {})}
     processes = [
         start([str(VENV_PYTHON), "-m", "watchfiles", "--filter", "python",
-               "--target-type", "command", server, "app"], BACKEND, {"STOCKFISH_PATH": stockfish} if stockfish else None),
+               "--target-type", "command", server, "app"], BACKEND, environment),
         start([shutil.which("node"), str(vite)], FRONTEND),
     ]
-    print("\nApp: http://localhost:5173   API: http://localhost:8000/docs   Ctrl+C stops both\n", flush=True)
+    print(f"\nApp: {APP}   API: http://localhost:8000/docs   Ctrl+C stops both\n", flush=True)
+    threading.Thread(target=ask_for_key, daemon=True).start()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         while all(process.poll() is None for process in processes):
@@ -242,6 +261,7 @@ def evaluate():
 
 if __name__ == "__main__":
     commands = {"dev": dev, "test": test, "eval": evaluate}
-    if len(sys.argv) < 2 or sys.argv[1] not in commands or (len(sys.argv) > 2 and sys.argv[1] != "eval"):
+    command, *arguments = sys.argv[1:] or ["dev"]
+    if command not in commands or (arguments and command != "eval"):
         sys.exit("Usage: python scripts/run.py [dev|test|eval]")
-    commands[sys.argv[1]]()
+    commands[command]()

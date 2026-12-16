@@ -1,5 +1,5 @@
-# Lets the language model use an NVIDIA graphics card, which makes the coach much faster:
-# docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
+# Lets the local language model use an NVIDIA graphics card, which makes the coach much faster:
+# docker compose -f docker-compose.yml -f docker-compose.local.yml -f docker-compose.gpu.yml up --build
 
 services:
   ollama:

@@ -7,6 +7,8 @@ from pydantic import BaseModel, Field
 
 from app.analysis.human_model import Prediction
 from app.coach.personas import DEFAULT_ID
+from app.coach.providers.base import Provider
+from app.config import Vendor
 from app.db import Game
 
 Side = Literal["white", "black"]
@@ -55,6 +57,19 @@ class LanguageModel(BaseModel):
 
     provider: str
     model: str
+    # False as long as a hosted model has no API key.
+    is_ready: bool
+
+    @classmethod
+    def of(cls, provider: Provider) -> "LanguageModel":
+        return cls(provider=provider.name, model=provider.model, is_ready=provider.is_ready)
+
+
+class ApiKey(BaseModel):
+    """A key that the user enters in the browser."""
+
+    vendor: Vendor
+    key: str = Field(max_length=1000)
 
 
 class Features(BaseModel):
@@ -62,6 +77,8 @@ class Features(BaseModel):
 
     human_model: bool
     language_model: LanguageModel
+    # Whether the user can enter an API key in the browser.
+    accepts_key: bool
 
 
 class HumanMove(BaseModel):

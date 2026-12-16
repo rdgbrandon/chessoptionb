@@ -1,6 +1,7 @@
 """Hosted models: Anthropic, OpenAI and Google Gemini, through the official SDKs of the first two."""
 
 import json
+import re
 from collections.abc import AsyncIterator, Sequence
 
 import anthropic
@@ -14,12 +15,16 @@ GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite"
 # Answers are short; the rest is room for the model to think.
 MAX_TOKENS = 8000
 
+NO_KEY = "The coach has no {vendor} key yet. Open “Choose your coach” on the start page to enter one."
+REJECTED = "{vendor} did not accept the API key. Check that it is complete and still valid."
+
 
 class AnthropicProvider(Provider):
     name = "anthropic"
 
     def __init__(self, api_key: str, model: str, http_client: object = None):
         self.model = model or ANTHROPIC_DEFAULT_MODEL
+        self.is_ready = bool(api_key)
         # Without a key, the SDK looks for other credentials, such as an `ant auth login` profile.
         self._client = anthropic.AsyncAnthropic(api_key=api_key or None, http_client=http_client)
 
@@ -48,7 +53,7 @@ class AnthropicProvider(Provider):
                     yield text
                 final = await stream.get_final_message()
         except anthropic.AuthenticationError as error:
-            raise ProviderError("Anthropic did not accept the API key. Check ANTHROPIC_API_KEY in .env.") from error
+            raise ProviderError(REJECTED.format(vendor="Anthropic")) from error
         except anthropic.RateLimitError as error:
             raise ProviderError("The Anthropic rate limit is reached. Wait a moment, then try again.") from error
         except anthropic.APIStatusError as error:
@@ -56,7 +61,7 @@ class AnthropicProvider(Provider):
         except anthropic.APIConnectionError as error:
             raise ProviderError("Anthropic could not be reached. Check the internet connection.") from error
         except (anthropic.AnthropicError, TypeError) as error:  # no credentials at all
-            raise ProviderError("No Anthropic credentials were found. Set ANTHROPIC_API_KEY in .env.") from error
+            raise ProviderError(NO_KEY.format(vendor="Anthropic")) from error
 
         if final.stop_reason == "refusal":
             raise ProviderError("The model declined to answer this question.")
@@ -86,14 +91,14 @@ def _to_anthropic(messages: Sequence[Message]) -> list[dict]:
 
 class OpenAIProvider(Provider):
     name = "openai"
-    # For the messages to the user.
-    vendor, key_name = "OpenAI", "OPENAI_API_KEY"
+    vendor = "OpenAI"  # For the messages to the user.
     default_model = OPENAI_DEFAULT_MODEL
     # None is OpenAI itself, or the address in the variable OPENAI_BASE_URL.
     base_url: str | None = None
 
     def __init__(self, api_key: str, model: str, http_client: object = None):
         self.model = model or self.default_model
+        self.is_ready = bool(api_key)
         self._api_key = api_key
         self._http_client = http_client
 
@@ -105,7 +110,7 @@ class OpenAIProvider(Provider):
         schema: dict | None = None,
     ) -> AsyncIterator[Part]:
         if not self._api_key:
-            raise ProviderError(f"There is no {self.vendor} key yet. Set {self.key_name} in .env, then restart the app.")
+            raise ProviderError(NO_KEY.format(vendor=self.vendor))
         request: dict = {
             "model": self.model,
             "max_completion_tokens": MAX_TOKENS,
@@ -147,11 +152,14 @@ class OpenAIProvider(Provider):
                         call["name"] += piece.function.name or ""
                         call["args"] += piece.function.arguments or ""
         except openai.AuthenticationError as error:
-            raise ProviderError(f"{self.vendor} did not accept the API key. Check {self.key_name} in .env.") from error
+            raise ProviderError(REJECTED.format(vendor=self.vendor)) from error
         except openai.RateLimitError as error:
             raise ProviderError(f"The {self.vendor} rate limit or quota is reached. Try again later.") from error
         except openai.APIStatusError as error:
-            raise ProviderError(f"{self.vendor} reported a problem: {error.message}") from error
+            reason = _reason(error)
+            if BAD_KEY.search(reason):
+                raise ProviderError(REJECTED.format(vendor=self.vendor)) from error
+            raise ProviderError(f"{self.vendor} reported a problem: {reason}") from error
         except openai.APIConnectionError as error:
             raise ProviderError(f"{self.vendor} could not be reached. Check the internet connection.") from error
         for call in calls.values():
@@ -173,9 +181,20 @@ class GeminiProvider(OpenAIProvider):
     """Google offers Gemini through an interface that works like OpenAI's."""
 
     name = "gemini"
-    vendor, key_name = "Google Gemini", "GEMINI_API_KEY"
+    vendor = "Google Gemini"
     default_model = GEMINI_DEFAULT_MODEL
     base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
+
+# Google answers a wrong key with a general "bad request".
+BAD_KEY = re.compile(r"(valid|invalid) (api|auth) key|api key not valid", re.IGNORECASE)
+
+
+def _reason(error: openai.APIStatusError) -> str:
+    """The vendor's own words. Google puts them into a list, which the SDK does not look into."""
+    body = error.body[0] if isinstance(error.body, list) and error.body else None
+    reason = body.get("error") if isinstance(body, dict) else None
+    return (reason.get("message") if isinstance(reason, dict) else None) or error.message
 
 
 def _arguments(text: str) -> dict:

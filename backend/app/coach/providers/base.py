@@ -55,6 +55,8 @@ Part = str | ToolCall | Usage | Original
 class Provider(ABC):
     name: str
     model: str
+    # False as long as there is no API key.
+    is_ready: bool = True
 
     @abstractmethod
     def chat(

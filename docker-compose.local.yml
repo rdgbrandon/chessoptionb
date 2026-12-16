@@ -1,0 +1,41 @@
+# Runs the language model on this computer instead of asking for an API key:
+# docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+
+services:
+  backend:
+    environment:
+      LLM_PROVIDER: ollama
+      OLLAMA_URL: http://ollama:11434
+      # Without this, a key that was entered earlier would win.
+      KEY_FILE: ""
+
+  # No port is published, so it does not clash with an Ollama on this computer.
+  ollama:
+    image: ollama/ollama:0.40.22
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # Downloads the language model on the first start, then stops. Reviews already work in the meantime.
+  model:
+    image: ollama/ollama:0.40.22
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      MODEL: ${OLLAMA_MODEL:-qwen3:4b-instruct}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo "Getting the coach's language model $$MODEL. The first time, this is a download of several GB."
+        ollama pull "$$MODEL" > /tmp/pull.log 2>&1 || { tail -c 300 /tmp/pull.log; exit 1; }
+        echo "The coach is ready."
+    restart: on-failure:5
+
+volumes:
+  ollama:

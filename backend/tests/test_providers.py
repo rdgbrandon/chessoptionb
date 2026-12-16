@@ -175,7 +175,7 @@ def test_anthropic_gets_its_own_turn_and_the_tool_results_back():
 @pytest.mark.parametrize(
     ("status", "body", "message"),
     [
-        (401, '{"type": "error", "error": {"type": "authentication_error", "message": "bad key"}}', "ANTHROPIC_API_KEY"),
+        (401, '{"type": "error", "error": {"type": "authentication_error", "message": "bad key"}}', "did not accept"),
         (400, '{"type": "error", "error": {"type": "invalid_request_error", "message": "no credit"}}', "no credit"),
         (200, anthropic_events(stop_reason="refusal"), "declined"),
     ],
@@ -239,9 +239,9 @@ def test_openai_returns_a_signed_tool_call_unchanged():
 
 
 def test_openai_problems_are_explained():
-    with pytest.raises(ProviderError, match="OPENAI_API_KEY"):
+    with pytest.raises(ProviderError, match="OpenAI did not accept the API key"):
         collect(openai(Server(401, '{"error": {"message": "bad key"}}')))
-    with pytest.raises(ProviderError, match="no OpenAI key yet. Set OPENAI_API_KEY"):
+    with pytest.raises(ProviderError, match="no OpenAI key yet"):
         collect(openai(Server(200, ""), key=""))
 
 
@@ -269,24 +269,33 @@ def test_gemini_works_like_openai_at_its_own_address():
     assert addresses == ["https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"]
     assert server.request["model"] == "gemini-3.5-flash-lite"
 
-    with pytest.raises(ProviderError, match="Set GEMINI_API_KEY"):
+    with pytest.raises(ProviderError, match="no Google Gemini key yet"):
         collect(gemini(key=""))
-    server = Server(401, '{"error": {"message": "bad key"}}')
-    with pytest.raises(ProviderError, match="Google Gemini did not accept the API key. Check GEMINI_API_KEY"):
+    # Recorded from the real service: Google wraps its errors in a list, and a wrong key is only a "bad request".
+    for reason in ("Please pass a valid API key", "Invalid Auth key."):
+        server = Server(400, json.dumps([{"error": {"code": 400, "message": reason, "status": "INVALID_ARGUMENT"}}]))
+        with pytest.raises(ProviderError, match="Google Gemini did not accept the API key"):
+            collect(gemini())
+    server = Server(400, json.dumps([{"error": {"code": 400, "message": "Too long."}}]))
+    with pytest.raises(ProviderError, match="reported a problem: Too long."):
         collect(gemini())
 
 
 @pytest.mark.parametrize(
     ("settings", "kind"),
     [
-        ({}, OllamaProvider),
-        ({"llm_provider": "api", "anthropic_api_key": "key"}, AnthropicProvider),
+        ({}, GeminiProvider),
+        ({"llm_provider": "ollama"}, OllamaProvider),
+        ({"api_vendor": "anthropic", "anthropic_api_key": "key"}, AnthropicProvider),
         ({"llm_provider": "api", "api_vendor": "openai"}, OpenAIProvider),
         ({"llm_provider": "api", "api_vendor": "gemini"}, GeminiProvider),
     ],
 )
 def test_settings_choose_the_provider(settings, kind):
-    assert isinstance(create_provider(Settings(_env_file=None, **settings)), kind)
+    provider = create_provider(Settings(_env_file=None, **settings))
+    assert isinstance(provider, kind)
+    has_key = any(name.endswith("_key") for name in settings)
+    assert provider.is_ready == (has_key or kind is OllamaProvider)
 
 
 def test_ollama_can_be_held_to_a_schema():

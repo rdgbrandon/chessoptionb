@@ -198,7 +198,8 @@ def test_a_coach_without_a_game_still_plans(start):
 
 
 def test_the_app_names_the_language_model(start):
-    assert start().get("/api/features").json()["language_model"] == {"provider": "scripted", "model": "test"}
+    expected = {"provider": "scripted", "model": "test", "is_ready": True}
+    assert start().get("/api/features").json()["language_model"] == expected
 
 
 @pytest.mark.parametrize(

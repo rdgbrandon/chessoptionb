@@ -5,6 +5,7 @@ import json
 import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated
 
 import chess
@@ -20,6 +21,7 @@ from app.analysis.review import game_positions, review_game
 from app.analysis.weaknesses import Weakness
 from app.chesscom.client import ChessComClient, ChessComError, user_agent
 from app.chesscom.games import recent_games
+from app.coach import keys
 from app.coach.coach import Coach, Event, Relationship
 from app.coach.factsheet import AnalyzedGame
 from app.coach.personas import Persona, PersonaText
@@ -33,6 +35,7 @@ from app.engine.stockfish import EnginePool, EngineUnavailable
 from app.practice import Attempt, Puzzle, Verdict, judge, puzzles
 from app.profiles import LearnedSoFar, Profiles
 from app.schemas import (
+    ApiKey,
     ChatRequest,
     CoachDescription,
     Features,
@@ -107,10 +110,43 @@ async def health() -> dict[str, str]:
 
 
 @api.get("/features")
-async def features(human_model: Humans, llm: Llm) -> Features:
+async def features(request: Request, human_model: Humans, llm: Llm) -> Features:
     return Features(
-        human_model=human_model is not None, language_model=LanguageModel(provider=llm.name, model=llm.model)
+        human_model=human_model is not None,
+        language_model=LanguageModel.of(llm),
+        accepts_key=bool(request.app.state.settings.key_file),
     )
+
+
+@api.put("/api-key")
+async def use_api_key(
+    entered: ApiKey, request: Request, origin: Annotated[str | None, Header()] = None
+) -> LanguageModel:
+    """Use an API key from now on. Only for the person at the computer that runs the app, never on a public site."""
+    settings: Settings = request.app.state.settings
+    if not settings.key_file or not keys.is_from_this_computer(origin):
+        raise HTTPException(403, "A key can only be entered on the computer that runs the app, at http://localhost:5173.")
+    key = entered.key.strip()
+    if not keys.looks_like_a_key(key):
+        raise HTTPException(422, "This does not look like an API key. Copy the whole key and nothing else.")
+    settings, lines = keys.with_key(settings, entered.vendor, key)
+    try:
+        llm = await keys.try_out(settings)
+    except ProviderError as error:
+        raise HTTPException(422, str(error)) from error
+    try:
+        keys.save(Path(settings.key_file), lines)
+    except OSError as error:
+        raise HTTPException(500, f"The key works, but it could not be saved in {settings.key_file}.") from error
+    request.app.state.settings = settings
+    use_language_model(request.app, llm)
+    return LanguageModel.of(llm)
+
+
+def use_language_model(app: FastAPI, llm: Provider) -> None:
+    app.state.llm = llm
+    app.state.coach = Coach(llm, app.state.database, app.state.human_model)
+    app.state.roster = Roster(llm, app.state.database)
 
 
 @api.get("/players/{username}")
@@ -445,10 +481,9 @@ def create_app(
             )
             # Loading PyTorch takes seconds.
             app.state.human_model = human_model or await asyncio.to_thread(load_human_model, settings)
-            app.state.llm = llm = provider or create_provider(settings)
+            app.state.settings = settings
+            use_language_model(app, provider or create_provider(settings))
             app.state.blocked_countries = set(re.findall("[A-Z]{2}", settings.coach_blocked_countries.upper()))
-            app.state.coach = Coach(llm, app.state.database, app.state.human_model)
-            app.state.roster = Roster(llm, app.state.database)
             yield
             await app.state.profiles.close()
             await app.state.engines.close()
