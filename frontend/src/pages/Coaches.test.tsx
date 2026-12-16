@@ -143,7 +143,7 @@ describe('the coaches page', () => {
     }
     renderCoaches()
     const section = within(await screen.findByRole('region', { name: "The coach's language model" }))
-    expect(section.getByText(/The answers come from/)).toHaveTextContent('gemini-3.5-flash-lite by Google.')
+    expect(section.getByText(/The answers come from/)).toHaveTextContent('gemini-3.5-flash-lite')
     expect(section.queryByRole('button')).toBeNull()
   })
 

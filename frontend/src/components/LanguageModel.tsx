@@ -44,7 +44,6 @@ export default function LanguageModel() {
 
   const { provider, model } = data.language_model
   const isLocal = provider === 'ollama'
-  const current = VENDORS.find(({ id }) => id === provider)
   return (
     <section aria-label="The coach's language model" className="rounded-lg bg-panel p-4">
       <h2 className="font-bold">The coach's language model</h2>
@@ -55,8 +54,7 @@ export default function LanguageModel() {
           </>
         ) : (
           <>
-            The answers come from <strong>{model}</strong>
-            {current && ` by ${current.name}`}.
+            The answers come from <strong>{model}</strong>, through the API key of whoever runs this app.
           </>
         )}
       </p>

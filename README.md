@@ -116,7 +116,9 @@ Every move in the review then has a **Human view** button, and the coach mention
 Two more settings matter for a public site:
 
 - `COACH_BLOCKED_COUNTRIES`: country codes, such as `DE,FR`, where the coach is switched off. Google does not allow its free Gemini tier for users in the EEA, Switzerland and the UK, so a public site needs the paid tier or this block.
-- `PROFILE_GAMES` and `HISTORY_GAMES`: choose small numbers, because a request on Vercel may only run for a few minutes.
+- `PROFILE_GAMES` and `HISTORY_GAMES`: choose small numbers, because a request on Vercel may only run for a few minutes. The live site uses 20.
+
+For the human view, set `MAIA_ENABLED=true` there as well and change the default of `MAIA_ENABLED` in `backend/Dockerfile` to `true` before you deploy, because Vercel does not pass the setting on to the build. Deploy from a fresh clone, so that no local files are uploaded.
 
 ### Keyboard
 
