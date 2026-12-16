@@ -206,6 +206,9 @@ def test_tactics_are_recognized_in_facts_and_answers():
         "hanging piece",
     }
     assert quality.tactics_named("This forks both rooks. Nothing is pinned.") == {"fork"}
+    # A trade leaves nothing hanging.
+    assert quality.tactics_named("Their rook can take back on f1. Your pawn can take it back.") == set()
+    assert quality.tactics_named("Their rook can take it.") == {"hanging piece"}
 
 
 def test_impossible_moves_are_found_on_the_board():

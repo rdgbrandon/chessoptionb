@@ -2,7 +2,7 @@
 
     python training/eval/run.py                             # everything below, then the report
     python training/eval/run.py --systems base tuned        # only local models
-    python training/eval/run.py --report                    # only print the report again
+    python training/eval/run.py --report                    # only print the report again, also with --systems
 
 Every system explains the same moves. Counted is the first answer, before the
 app would reject or repair anything. Answers are kept in training/eval/results,
@@ -23,6 +23,7 @@ import random
 import re
 import sys
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import mean, median
@@ -272,13 +273,13 @@ def percent(part: int, whole: int) -> str:
     return f"{100 * part / whole:.1f}%" if whole else "-"
 
 
-def report(limit: int | None = None) -> str:
-    """The comparison as a Markdown table, over the moves that every system has explained."""
-    results = load_results()
+def report(systems: Sequence[str] = SYSTEMS) -> str:
+    """The comparison as a Markdown table, over the moves that all of these systems have explained."""
+    results = {system: rows for system, rows in load_results().items() if system in systems}
     if not results:
         return "There are no results yet."
     common = set.intersection(*(set(rows) for rows in results.values()))
-    columns = {system: [rows[key] for key in sorted(common)][:limit] for system, rows in results.items()}
+    columns = {system: [rows[key] for key in sorted(common)] for system, rows in results.items()}
     table: list[tuple[str, list[str]]] = [("Model", [rows[0].model for rows in columns.values()])]
 
     def add(name: str, value) -> None:
@@ -360,7 +361,7 @@ async def main(arguments: argparse.Namespace) -> None:
                 await judge_all(cases, arguments)
             except ProviderError as error:
                 print(f"The judge stopped: {error}")
-    print(report())
+    print(report(arguments.systems))
 
 
 def load_environment() -> None:

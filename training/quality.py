@@ -16,7 +16,7 @@ TACTICS = {
     "back rank": (r"\bback[- ]rank", r"\bback rank"),
     "hanging piece": (
         r"\bhanging\b|\bundefended\b|\bunprotected\b|\bin danger\b|\bcan (?:simply |just |easily |now |then )?"
-        r"(?:be taken|be captured|take|capture|grab|win)\b|\bfor free\b",
+        r"(?:be taken|be captured|take|capture|grab|win)\b(?! (?:it )?back)|\bfor free\b",
         r"\bin danger\b|\bcan be taken\b|\bis hanging\b|\bis left to be taken\b",
     ),
     "checkmate": (r"\b(?:check)?mat(?:e|es|ed|ing)\b", r"\bcheckmate"),

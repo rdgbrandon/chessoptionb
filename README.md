@@ -2,7 +2,7 @@
 
 An AI chess coach for Chess.com players. It imports your games, analyzes them with Stockfish, classifies every move with deterministic rules, and uses an LLM to explain the results. The LLM only ever explains facts that Stockfish or code has verified.
 
-**Status:** Milestones 1 to 5 are done, including the coach personas (M5b). Enter a Chess.com username and pick one of the latest 20 games. Stockfish reviews it: an evaluation bar and graph, a label on every move, and an approximate accuracy for both players. Then the coach sums up the game, explains any move on request, plays the engine's lines on the board, lets you retry a mistake, and answers questions. Optionally, a model of human play shows what other players of your level would have done, and which pieces draw them to a move. A profile page shows what your last 50 games have in common, and the coach turns it into a plan for the week. You can choose between six coaches or describe your own. Whoever you choose learns from up to 500 of your past games, connects a mistake to your habits, and gives you your own mistakes back as puzzles. The coach runs on a local model by default, so it needs no API key. See [CLAUDE.md](CLAUDE.md) for the full specification.
+**Status:** Milestones 1 to 6 are done, including the coach personas (M5b) and a fine-tuned local model (M6). Enter a Chess.com username and pick one of the latest 20 games. Stockfish reviews it: an evaluation bar and graph, a label on every move, and an approximate accuracy for both players. Then the coach sums up the game, explains any move on request, plays the engine's lines on the board, lets you retry a mistake, and answers questions. Optionally, a model of human play shows what other players of your level would have done, and which pieces draw them to a move. A profile page shows what your last 50 games have in common, and the coach turns it into a plan for the week. You can choose between six coaches or describe your own. Whoever you choose learns from up to 500 of your past games, connects a mistake to your habits, and gives you your own mistakes back as puzzles. The coach runs on a local model by default, so it needs no API key. See [CLAUDE.md](CLAUDE.md) for the full specification.
 
 ## Run it
 
@@ -99,6 +99,7 @@ The tests use recorded Stockfish output, so they run without Stockfish. One extr
 - `backend/app/analysis/human_model.py` and `maia.py`: what players of a level would play, and why.
 - `backend/app/coach/`: the coach. `factsheet.py` and `key_points.py` write the facts, `prompts.py` holds every prompt, `validator.py` checks the answers, `study_sheet.py` and `citations.py` do the same two jobs for the study plan, `personas.py` and `roster.py` hold the coaches and create new ones, `player_history.py` writes what the coach may say about your other games, `tools.py` holds the engine lookups and `providers/` the language models.
 - `backend/data/openings.tsv`: named openings from [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0).
+- `training/`: the scripts that made the fine-tuned model, and the comparison of the models. Not needed to run the app.
 - `scripts/run.py`: the task runner behind the Makefile.
 
 ## How the coach stays truthful
@@ -289,6 +290,63 @@ There is no data for daily games, so a daily rating is treated like a rapid one.
 
 The conversion helps. Over 7,011 moves from 120 real games, Maia predicted 53.1% of the moves with converted ratings and 49.4% with the original ones.
 
+## The fine-tuned model
+
+The small default model is fast but writes choppily. The larger one writes better but needs twice as long and fills an 8 GB graphics card. So the small one, Qwen3 4B, was trained to explain moves like the larger one. It learns only how to put facts into words. Labels, lines and evaluations still come from Stockfish and the rules.
+
+### How it was trained
+
+All steps are in `training/`:
+
+| Step | Script | Result |
+|---|---|---|
+| 1. Collect games and choose moves | `build_dataset.py` | 686 games of the [Lichess open database](https://database.lichess.org/) (CC0, without player names), rated 800 to 2200, analyzed like in the app. 2,139 moves, mostly errors and strong moves. |
+| 2. Write explanations | `teacher_generate.py` | 1,925 explanations by the larger local model, `qwen3.5:9b-q4_K_M`, with the app's own prompts and validator |
+| 3. Check them | `verify_dataset.py` | 1,736 kept. The other 189 named no better move, named a tactic that is not in the facts, or had lost a sentence in the validator. |
+| 4. Train | `train_qlora.py` | QLoRA with rank 16 on 1,719 examples, 2 rounds, 92 minutes on an RTX 4060 Ti with 8 GB |
+| 5. Export | `merge.py`, `export_gguf.sh` | the model `chess-coach-qwen` in Ollama, 2.5 GB |
+| 6. Compare | `eval/run.py` (`make eval`) | the table below |
+
+The training examples also contain 192 short answers about the purpose of a move. They come from code, not from a model. Training, progress checks and tests use different games, so that the model is not tested on a game it knows.
+
+To use the model, run these steps in the environment of `training/requirements.txt`, then set `OLLAMA_MODEL=chess-coach-qwen` in `.env`. The model itself is not part of this repository.
+
+### Is it better?
+
+All models explained the same 50 moves from games that were held back. This counts their first answer, before the app would reject or repair anything:
+
+| | 4B, untrained | 4B, **trained** | 9B, its teacher | Gemini 3.5 Flash-Lite | Gemini, moves only |
+|---|---|---|---|---|---|
+| Passes the validator at once | 86% | **96%** | 78% | 80% | 16% |
+| Moves and squares that are not in the facts | 0.4% | **0.0%** | 1.2% | 0.0% | 49.3% |
+| After an error: names a move as good as the best one | 100% | 100% | 90% | 100% | 20% |
+| Names a tactic from the facts, if there is one | 53% | 68% | 63% | 63% | 32% |
+| Names a tactic that is not in the facts | 0% | 0% | 0% | 0% | 30% |
+| Praises an error or blames a good move | 0% | 0% | 0% | 0% | 20% |
+| Judge: correctness, 1 to 5 | 4.31 | 4.55 | 4.31 | 4.84 | 1.76 |
+| Judge: clarity | 4.49 | 4.73 | 4.59 | 4.88 | 3.59 |
+| Judge: usefulness | 3.90 | 4.35 | 4.20 | 4.53 | 2.02 |
+| Words per answer | 65 | 79 | 81 | 80 | 97 |
+| Median time per answer | 1.5 s | 1.7 s | 3.4 s | 1.3 s | 1.3 s |
+
+The judge is Gemini 3.5 Flash-Lite. It saw the facts and all five answers to a move, in random order and without names. It also graded its own answers, so its lead may be flattering.
+
+- **The trained model beats the model it learned from,** in half the time. It only saw answers that had passed every check, not the teacher's slips. On all 114 held-back moves, 98% of its answers passed at once, compared with 86% untrained and 76% for the teacher. None of the 591 moves and squares it named was missing from the facts.
+- **It can still play a character.** With five coaches and the player's history, as [above](#does-it-work), it needed 5 second attempts for 95 answers and lost no sentence. The untrained model needed 13 and lost 2. Both cited the player's history in all 40 explanations where it fits.
+- **Its weak spot is the advice at the end.** That sentence is about chess in general, so no check covers it, and sometimes it fits the move only loosely.
+
+`python scripts/run.py eval --report` prints these numbers again from the stored answers in `training/eval/results/`. Add `--systems base tuned teacher` for the 114 moves.
+
+### What the fact sheet is worth
+
+The last column is the experiment behind the whole design. Gemini got the same task, but only the moves of the game instead of the fact sheet:
+
+- Half of the moves it named were not in the verified facts. Such a move is not always bad, but nobody has checked it.
+- After an error, it found a good alternative in 1 of 5 cases.
+- It called 10 of the 50 moves the opposite of what they were. For example, it wrote "Capturing the pawn with your rook on move thirty was an error" about the best move on the board.
+
+With the fact sheet, the same model made none of these mistakes.
+
 ## Design decisions
 
 - **The Makefile calls a Python script.** Windows has no `make` by default, and the project should start with one command everywhere.
@@ -349,6 +407,14 @@ Limits to know about:
 - **The board shows the position before the move,** because that is where the player had to choose.
 - **A piece counts as a reason only if it weighs at least 40% as much as the strongest one.** With a lower limit, the coach claimed that the enemy king on e8 draws players to 1. d4.
 - **It is off by default,** because PyTorch is large. It is not part of the Vercel deployment.
+
+### The fine-tuned model
+
+- **The teacher is a local model too,** not a hosted one as in the specification. The free hosted plan is too small for 1,925 explanations and is shared with the public website.
+- **There are 1,925 explanations instead of 10,000 or more,** because one computer needed 2 hours to write them and 1½ hours to learn them. The error on unseen examples had stopped falling by the end, so more rounds would not help. More games might.
+- **The untrained model stays the default,** because the trained one has to be made first.
+- **The export uses llama.cpp.** Ollama can no longer compress such a model itself.
+- **The training has a memory limit.** Without it, it spilled into the computer's main memory and took twice as long.
 
 ### Move classification
 
