@@ -41,11 +41,14 @@ STOCKFISH_INSTALL = {"win32": "winget install Stockfish.Stockfish", "darwin": "b
 
 def find_python():
     """Return a command for Python 3.11 or newer."""
-    candidates = [["python3.11"], ["python3.12"], ["python3.13"], ["python3"], ["python"]]
+    candidates = [[sys.executable], ["python3.11"], ["python3.12"], ["python3.13"], ["python3"], ["python"]]
     if WINDOWS:
-        candidates = [["py", "-3.11"], ["py", "-3.12"], ["py", "-3.13"]] + candidates
-    check = "import sys; sys.exit(sys.version_info < (3, 11))"
-    for command in [[sys.executable]] + candidates:
+        # Try the py launcher first: it finds python.org installs, whose venvs use
+        # Scripts\python.exe and which can install the prebuilt Windows wheels.
+        # sys.executable may be an MSYS2/Cygwin Python, whose venvs use bin/ instead.
+        candidates = [["py", "-3.13"], ["py", "-3.12"], ["py", "-3.11"]] + candidates
+    check = "import os, sys, sysconfig; sys.exit(sys.version_info < (3, 11) or (os.name == 'nt' and sysconfig.get_platform().startswith('mingw')))"
+    for command in candidates:
         if not shutil.which(command[0]):
             continue
         if subprocess.run(command + ["-c", check], stderr=subprocess.DEVNULL).returncode == 0:
