@@ -27,6 +27,9 @@ LEARNING_RATE = 2e-4
 MAX_LENGTH = 2048
 # One example at a time fits into 8 GB; the gradients of 8 are added up before each step.
 BATCH = 8
+# PyTorch keeps freed memory for later. Once the card is full, Windows moves a part of it to the much slower main memory.
+# With a limit, PyTorch tidies up before that happens.
+MEMORY_LIMIT = 0.85
 LAYERS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
 
 
@@ -44,6 +47,7 @@ def load(split: str, tokenizer) -> Dataset:
 
 
 def main(arguments: argparse.Namespace) -> None:
+    torch.cuda.set_per_process_memory_fraction(MEMORY_LIMIT)
     tokenizer = AutoTokenizer.from_pretrained(arguments.base)
     train, val = load("train", tokenizer), load("val", tokenizer)
     model = AutoModelForCausalLM.from_pretrained(
