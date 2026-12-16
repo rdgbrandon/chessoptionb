@@ -1,4 +1,4 @@
-"""Judges the wording of an explanation by rules: which tactics it names, and whether it fits the label of the move.
+"""Judges the wording of an explanation by rules: which tactics and moves it names, and whether it fits the move's label.
 
 Shared by the dataset check and the evaluation.
 """
@@ -21,12 +21,15 @@ TACTICS = {
     ),
     "checkmate": (r"\b(?:check)?mat(?:e|es|ed|ing)\b", r"\bcheckmate"),
 }
+PIECES = {"N": "knight", "B": "bishop", "R": "rook", "Q": "queen", "K": "king"}
 PRAISE = re.compile(
     r"\b(?:great|excellent|brilliant|perfect|superb|wonderful|fantastic|strong|good|best|ideal|smart|clever) "
     r"(?:move|choice|decision|idea|find|play)\b|\bwell (?:played|done)\b",
     re.IGNORECASE,
 )
 BLAME = re.compile(r"\b(?:mistake|blunder\w*|inaccura\w+|error|bad move|poor (?:move|choice)|weak move|wrong)\b", re.IGNORECASE)
+# "Taking with the pawn was an error" names the move neither in notation nor as "this move".
+VERDICT = re.compile(r"\b(?:is|was) an? (?:\w+ )?(?:mistake|blunder|inaccuracy|error)\b", re.IGNORECASE)
 # Praise that is about another move, or that is taken back.
 TURNED = re.compile(
     r"\bbest (?:play|reply|choice for (?:them|your opponent))\b|"
@@ -56,6 +59,24 @@ def contradicts(text: str, classification: Classification, played: str, best: st
         if classification in ERRORS:
             if PRAISE.search(claims) and not TURNED.search(claims) and not (best and best in claims):
                 return sentence.strip()
-        elif BLAME.search(claims) and (played in claims or re.search(r"\b(?:this|your) move\b", claims, re.IGNORECASE)):
+        elif BLAME.search(claims) and (
+            played in claims or re.search(r"\b(?:this|your) move\b", claims, re.IGNORECASE) or VERDICT.search(claims)
+        ):
             return sentence.strip()
     return None
+
+
+def names_move(text: str, san: str) -> bool:
+    """Whether the text names the move, as "Nc5" or in words, as in "moving your knight to c5"."""
+    san = san.rstrip("+#")
+    if re.search(rf"(?<![\w-]){re.escape(san)}(?![\w-])", text):
+        return True
+    if san.startswith("O-O"):
+        return bool(re.search(r"\bcastl(?:e|es|ed|ing)\b", text, re.IGNORECASE))
+    piece, square = PIECES.get(san[0], "pawn"), re.findall(r"[a-h][1-8]", san)[-1]
+    another_piece = rf"\b(?:{'|'.join([*PIECES.values(), 'pawn'])})s?\b"
+    if "x" in san:
+        way = r"[^.;]{0,20}?\b(?:tak|captur)\w+ [^.;]{0,40}?\bon"
+    else:
+        way = rf"(?:(?!{another_piece})[^.;]){{0,60}}?\bto"
+    return bool(re.search(rf"\b{piece}\b{way} {square}\b", text, re.IGNORECASE))

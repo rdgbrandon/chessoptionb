@@ -20,17 +20,19 @@ import asyncio
 import json
 import os
 import random
+import re
 import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import mean, median
+from typing import Literal
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from common import EXAMPLES, GAMES, ROOT, Example, Games, NoModel, explain_task, read_jsonl, settings  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
-from quality import contradicts, tactics_in_facts, tactics_named  # noqa: E402
+from quality import contradicts, names_move, tactics_in_facts, tactics_named  # noqa: E402
 
 from app.analysis.classify import ERRORS, Classification  # noqa: E402
 from app.coach import prompts  # noqa: E402
@@ -52,6 +54,8 @@ HOSTED = ("api", "api-pgn")
 # Free tiers allow only a few requests per minute.
 PAUSE_S = 4.5
 RETRIES = 4
+# The end of a sentence, or of the judge's JSON.
+COMPLETE = re.compile(r"[.!?}`][\"'”’)*]*\s*$")
 
 
 class Result(BaseModel):
@@ -80,7 +84,7 @@ class Result(BaseModel):
 class Scores(BaseModel):
     """The judge's marks from 1 to 5 for one answer."""
 
-    answer: str
+    explanation: Literal["A", "B", "C", "D", "E"]
     correctness: int
     clarity: int
     usefulness: int
@@ -113,7 +117,11 @@ async def ask(provider: Provider, messages: list[Message], schema: dict | None =
                     text += part
                 elif isinstance(part, Usage):
                     tokens = part.completion_tokens
-            return text.strip(), time.perf_counter() - started, tokens
+            # Hosted models sometimes stop in the middle of a sentence. Local ones do not.
+            if attempt == RETRIES or provider.name == "ollama" or COMPLETE.search(text):
+                return text.strip(), time.perf_counter() - started, tokens
+            print("  The answer was cut off.", flush=True)
+            await asyncio.sleep(PAUSE_S)
         except ProviderError as error:
             if attempt == RETRIES or provider.name == "ollama":
                 raise
@@ -154,7 +162,7 @@ def measure(system: str, model: str, case: Case, text: str, latency: float, toke
     before, reviewed = game.positions[ply - 1], game.review.moves[ply - 1]
     sheet = move_sheet(game, ply, example.student_is_white)
     classification = Classification(example.classification)
-    good = {normalize(before.san(before.parse_uci(uci))) for uci in [reviewed.best.uci, *reviewed.good_moves]}
+    good = [before.san(before.parse_uci(uci)) for uci in [reviewed.best.uci, *reviewed.good_moves]]
     best = sheet["best"]["san"] if isinstance(sheet["best"], dict) else None
     last = tactics_named(sentences(text)[-1]) if text else set()
     return Result(
@@ -173,7 +181,7 @@ def measure(system: str, model: str, case: Case, text: str, latency: float, toke
         # The last sentence is a principle for other games.
         tactics_named=sorted(tactics_named(text) - (last - tactics_in_facts(sheet["key_points"]))),
         contradiction=contradicts(text, classification, sheet["played"]["san"], best),
-        names_good_move=any(normalize(move[0]) in good for move in moves_in(text)) if classification in ERRORS else None,
+        names_good_move=any(names_move(text, san) for san in good) if classification in ERRORS else None,
     )
 
 
@@ -244,7 +252,11 @@ async def judge_all(cases: list[Case], arguments: argparse.Namespace) -> None:
             except ValueError:
                 print(f"  No usable verdict on {example.id}")
                 continue
-            scores = {letters[row.answer]: row.model_dump(exclude={"answer"}) for row in verdict.scores if row.answer in letters}
+            scores = {
+                letters[row.explanation]: row.model_dump(exclude={"explanation"})
+                for row in verdict.scores
+                if row.explanation in letters
+            }
             file.write(json.dumps({"id": example.id, "judge": provider.model, "scores": scores}) + "\n")
             file.flush()
             if arguments.judge == "api":

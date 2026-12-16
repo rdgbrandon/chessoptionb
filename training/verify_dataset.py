@@ -15,7 +15,7 @@ from collections import Counter, defaultdict
 
 from common import ANSWERS, DATA, EXAMPLES, GAMES, Answer, Example, Games, NoModel, explain_task, read_jsonl, settings
 from common import write_jsonl
-from quality import contradicts, tactics_in_facts, tactics_named
+from quality import contradicts, names_move, tactics_in_facts, tactics_named
 
 from app.analysis.classify import ERRORS, Classification
 from app.coach.coach import Coach, Task
@@ -50,7 +50,7 @@ def problem_with(example: Example, answer: Answer, task: Task) -> str | None:
     classification = Classification(example.classification)
     if contradicts(answer.text, classification, facts["played"]["san"], best):
         return "contradicts the label of the move"
-    if classification in ERRORS and best and best not in answer.text:
+    if classification in ERRORS and best and not names_move(answer.text, best):
         return "does not name the better move"
     words = len(answer.text.split())
     limit = int(re.search(r"under (\d+) words", example.messages[-1]["content"])[1])

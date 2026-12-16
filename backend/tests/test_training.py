@@ -175,10 +175,29 @@ def test_an_answer_to_an_older_prompt_is_not_used():
         ("This move is a mistake. X.", Classification.BEST, True),
         ("This move is no mistake. X.", Classification.BEST, False),
         ("Nc6 is solid. Avoid every blunder.", Classification.BEST, False),
+        ("Taking with your b-pawn was an error. X.", Classification.BEST, True),
     ],
 )
 def test_praise_and_blame_have_to_fit_the_label(text, label, contradicts):
     assert bool(quality.contradicts(text, label, "Nc6", "d6")) == contradicts
+
+
+@pytest.mark.parametrize(
+    ("text", "san", "named"),
+    [
+        ("Nc5 was better.", "Nc5+", True),
+        ("Moving your knight to c5 was better.", "Nc5", True),
+        ("Your knight on f6 takes your opponent's pawn on e4.", "Nxe4", True),
+        ("Your pawn on c7 could have moved to c6.", "c6", True),
+        ("You should have castled.", "O-O", True),
+        ("Your knight is on c5.", "Nc5", False),
+        ("Your knight waits, and your bishop goes to c5.", "Nc5", False),
+        ("Nbd7 was better.", "Nd7", False),
+        ("Always develop your pieces.", "Nc5", False),
+    ],
+)
+def test_a_move_can_be_named_in_words(text, san, named):
+    assert quality.names_move(text, san) == named
 
 
 def test_tactics_are_recognized_in_facts_and_answers():
@@ -203,6 +222,24 @@ def test_an_answer_is_measured_before_it_is_repaired():
     assert (result.unverified_moves, result.impossible_moves, result.names_good_move) == (["Qh8"], ["Qh8"], True)
     assert result.tactics_named == result.tactics_in_facts == ["hanging piece"]
     assert result.contradiction is None
+
+
+class Interrupted(NoModel):
+    """Stops in the middle of its first sentence, like a hosted model with a hiccup."""
+
+    name = "openai"
+
+    def __init__(self):
+        self.answers = ["This is a mistake because", "This is a mistake."]
+
+    async def chat(self, messages, tools=(), may_call=True, schema=None):
+        yield self.answers.pop(0)
+
+
+def test_a_cut_off_answer_is_asked_for_again(monkeypatch):
+    monkeypatch.setattr(eval_run, "PAUSE_S", 0)
+    text, *_ = asyncio.run(eval_run.ask(Interrupted(), []))
+    assert text == "This is a mistake."
 
 
 def test_the_comparison_without_facts_gets_only_the_moves():
