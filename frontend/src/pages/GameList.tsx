@@ -47,13 +47,14 @@ export default function GameList() {
 
 /** Avatar and ratings. The list stays usable without them, so a failure here is not reported. */
 function PlayerHeader({ username }: { username: string }) {
-  const { data: player } = useJson<PlayerSummary>(playerUrl(username))
+  const { data: player, error } = useJson<PlayerSummary>(playerUrl(username))
   return (
     <header className="mb-4 flex min-h-16 flex-wrap items-center gap-x-4 gap-y-2">
       {player?.avatar && <img src={player.avatar} alt="" className="size-14 rounded" />}
       <div>
         <h1 className="text-2xl font-bold">{player?.username ?? username}</h1>
-        <p className="flex flex-wrap gap-x-4 text-sm text-ink-muted">
+        <p className="flex min-h-5 flex-wrap gap-x-4 text-sm text-ink-muted">
+          {!player && !error && <span role="status">Loading the ratings…</span>}
           {Object.entries(player?.ratings ?? {}).map(([timeClass, rating]) => (
             <span key={timeClass}>
               {capitalize(timeClass)} <strong className="text-ink">{rating}</strong>

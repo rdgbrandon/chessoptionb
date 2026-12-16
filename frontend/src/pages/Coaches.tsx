@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router'
 import { createCoach, saveCoach, type Coach } from '../api'
 import CoachAvatar from '../components/CoachAvatar'
 import CoachForm from '../components/CoachForm'
+import { Loading } from '../components/Status'
 import { useCoaches } from '../hooks/useCoaches'
 import { FOCUSES, TEACHING_STYLES } from '../lib/coaches'
 
@@ -12,7 +13,7 @@ const MAX_LENGTH = 400
 
 /** Choose a coach, or create one from a description. */
 export default function Coaches() {
-  const { coaches, error, retry } = useCoaches()
+  const { coaches, isReady, error, retry } = useCoaches()
   const presets = coaches.filter((coach) => coach.created_by === 'preset')
   const own = coaches.filter((coach) => coach.created_by === 'prompt')
   return (
@@ -34,6 +35,7 @@ export default function Coaches() {
         </p>
       )}
       <Group title="Coaches" coaches={presets} />
+      {!isReady && <Loading label="Calling the other coaches…" />}
       <div className="mt-6">
         <Creator />
       </div>

@@ -2,7 +2,17 @@
 
 An AI chess coach for Chess.com players. It imports your games, analyzes them with Stockfish, classifies every move with deterministic rules, and uses an LLM to explain the results. The LLM only ever explains facts that Stockfish or code has verified.
 
-**Status:** Milestones 1 to 6 are done, including the coach personas (M5b) and a fine-tuned local model (M6). Enter a Chess.com username and pick one of the latest 20 games. Stockfish reviews it: an evaluation bar and graph, a label on every move, and an approximate accuracy for both players. Then the coach sums up the game, explains any move on request, plays the engine's lines on the board, lets you retry a mistake, and answers questions. Optionally, a model of human play shows what other players of your level would have done, and which pieces draw them to a move. A profile page shows what your last 50 games have in common, and the coach turns it into a plan for the week. You can choose between six coaches or describe your own. Whoever you choose learns from up to 500 of your past games, connects a mistake to your habits, and gives you your own mistakes back as puzzles. The coach runs on a local model by default, so it needs no API key. See [CLAUDE.md](CLAUDE.md) for the full specification.
+Enter a Chess.com username, pick one of the latest 20 games, and you get:
+
+- **A review:** an evaluation bar and graph, a label on every move from Brilliant to Blunder, and an approximate accuracy for both players.
+- **A coach** who sums up the game, explains any move, plays the engine's lines on the board, lets you retry a mistake and answers questions. Choose between six characters or describe your own.
+- **A profile** of your last 50 games with a training plan for the week.
+- **Coaching that knows you:** the coach learns from up to 500 of your past games, connects a mistake to your habits, and gives you your own mistakes back as puzzles.
+- **The human view** (optional): what other players of your level would have played, and which pieces draw them to it.
+
+The coach runs on a local model by default, so it needs no account and no API key. [CLAUDE.md](CLAUDE.md) has the full specification.
+
+**In this file:** [Run it](#run-it) · [How it is built](#how-it-is-built) · [How the coach stays truthful](#how-the-coach-stays-truthful) · [How the prompts are designed](#how-the-prompts-are-designed) · [Evaluation at a glance](#evaluation-at-a-glance) · [The player profile](#the-player-profile) · [Coaches and history](#coaches-with-a-character-who-know-your-games) · [The human view](#why-a-human-plays-a-move) · [The fine-tuned model](#the-fine-tuned-model) · [Design decisions](#design-decisions) · [Known limitations](#known-limitations)
 
 ## Run it
 
@@ -24,7 +34,7 @@ If you have no `make` (most Windows machines), run the same thing directly:
 python scripts/run.py dev
 ```
 
-Then open http://localhost:5173. The first run installs dependencies and creates `.env` from `.env.example`. Then edit `.env`:
+Then open http://localhost:5173. If you have no Chess.com account at hand, use **Try it with erik** on the start page. The first run installs dependencies and creates `.env` from `.env.example`. Then edit `.env`:
 
 - `STOCKFISH_PATH`: the full path of your Stockfish program. Docker ignores this and uses its own copy.
 - `CHESSCOM_USER_AGENT`: your own contact address, which Chess.com asks API clients to provide.
@@ -55,6 +65,8 @@ docker compose --profile ollama up --build
 docker compose exec ollama ollama pull qwen3:4b-instruct
 ```
 
+This project also contains a [trained version](#the-fine-tuned-model) of the small model, which you can build yourself.
+
 To use a hosted model instead, set `LLM_PROVIDER=api`, `API_VENDOR` (`anthropic` or `openai`) and the matching key in `.env`. `API_MODEL` is optional for Anthropic (the default is `claude-opus-5-5`) and required for OpenAI.
 
 ### What other players would do (optional)
@@ -76,6 +88,8 @@ Every move in the review then has a **Human view** button, and the coach mention
 
 Google Gemini works through the OpenAI option: set `API_VENDOR=openai`, `OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/`, `API_MODEL` (tested with `gemini-3.5-flash-lite`) and your Google key as `OPENAI_API_KEY`. Google's free tier may not be offered to users in the EEA, Switzerland and the UK, so a public site needs the paid tier or has to block the coach there.
 
+### Keyboard
+
 | Key | Action |
 |---|---|
 | Left / Right | Previous / next move |
@@ -89,7 +103,43 @@ make test        # or: python scripts/run.py test
 
 The tests use recorded Stockfish output, so they run without Stockfish. One extra test uses the real engine and a few use the real Maia-3; they are skipped if those are not installed. To record the output again, run `python -m tests.record_fixtures` from `backend/`, using the Python in `backend/.venv`.
 
-## Layout
+`make eval` compares the language models on held-back moves. It needs the data from the [training steps](#how-it-was-trained); `python scripts/run.py eval --report` prints the stored results without it.
+
+## How it is built
+
+```mermaid
+flowchart TB
+    UI["<b>Frontend</b><br>React, react-chessboard, Tailwind"]
+    subgraph Backend["<b>Backend</b> (FastAPI)"]
+        Import["Game import"]
+        Engine["Engine pool"]
+        Rules["Analysis in plain code<br>labels, motifs, key moments, habits"]
+        Coach["Coach<br>fact sheets, prompts, tools"]
+        Check["Validator"]
+    end
+    Import <--> CC["Chess.com public API"]
+    Engine <--> SF["Stockfish"]
+    Coach --> LLM["Language model<br>Ollama or a hosted API"]
+    LLM --> Check
+    Maia["Maia-3 (optional)"] --> Rules
+    Import --> Engine --> Rules --> Coach
+    Rules -->|"review, graph, profile"| UI
+    Check -->|"checked sentences"| UI
+    Backend <--> DB[("SQLite or Postgres<br>games, engine results, answers, log")]
+```
+
+What happens when you open a game:
+
+1. **Import.** The backend gets the game from Chess.com, one request at a time, and keeps a copy.
+2. **Engine.** Stockfish analyzes every position once, with its 3 best moves. The browser shows the progress. Known positions come from the database.
+3. **Rules.** Plain code turns the evaluations into labels, accuracy, key moments and motifs such as forks and hanging pieces.
+4. **Fact sheet.** For the move or game in question, code writes down what is true, in finished sentences.
+5. **Language model.** It puts those facts into words, in the voice of your coach.
+6. **Validator.** It checks every sentence against the facts before you see it.
+
+Steps 1 to 3 need no language model, so the review works without one.
+
+### Where to find what
 
 - `backend/`: FastAPI app. All routes are under `/api`.
 - `frontend/`: React, Vite, TypeScript and Tailwind. The dev server and the nginx image both proxy `/api` to the backend, so no CORS setup is needed.
@@ -144,6 +194,69 @@ Every move of 3 recorded games was explained (Morphy at the Opera, Byrne against
 So that the validator does not grade itself, a separate script replayed the moves in the shown explanations on a board. All of them were possible in the position or along the engine's lines. The moves that the summaries name by number are all real key moments.
 
 The second attempts had other reasons. The larger model sometimes writes "my bishop" in the role of the opponent, gives the opponent's winning chances to the student, or writes numbers as words. The validator catches all three.
+
+## How the prompts are designed
+
+All prompts are in [prompts.py](backend/app/coach/prompts.py), each with a version number that is logged with every answer.
+
+This is part of what the model gets for a blunder of a 594-rated player, 10. Nd5:
+
+```json
+{
+  "played": {"san": "Nd5", "in_words": "Your knight on c3 moves to d5",
+             "purposes": ["offers a trade with your opponent's knight on f6", "places your knight in the center"]},
+  "classification": "Blunder",
+  "key_points": [
+    "Your bishop on f4 was already in danger, because your opponent's pawn on e5 can take it, and Nd5 does not fix that.",
+    "With best play from both sides, Nd5 loses material worth 3 pawns.",
+    "Your winning chances are 7% after Nd5.",
+    "dxe5 was better: your pawn on d4 takes your opponent's pawn on e5. After it, your winning chances are 51%."
+  ]
+}
+```
+
+And this is what the small default model made of it:
+
+> Probably you wanted to place your knight in the center and trade with your opponent's knight on f6. Your bishop on f4 is still in danger because your opponent's pawn on e5 can take it, and Nd5 doesn't fix that. dxe5 was better because it takes your opponent's pawn, protects your bishop, and after that, your bishop is safe. In games, if a move leaves a piece in danger, even if it looks good, it's often a blunder.
+
+Most of the design comes from watching small models fail:
+
+| Choice | Why |
+|---|---|
+| **Finished sentences instead of raw engine data** | Given evaluations and lines, small models mixed up who takes what. They connect true sentences well. |
+| **Hide what the model does not need** | Raw lines, the position code and the list of motifs stay in the fact sheet for the validator, but the model does not see them. |
+| **One task per kind of move** | An error gets the intention, the problem, the better move and a principle. A strong move gets the reason why it works. An ordinary move gets a short description without the engine's line, because the models made up the rest of a comparison. |
+| **Ask only for what has an answer** | Asked for the idea behind a move without one, models invent it. So code leaves the question out, or has the coach say that the idea is hard to see. |
+| **Rules first, task last** | The rules say that they win over everything below them, including the character. The task comes last, with a short reminder of the voice, because small models forget the character over the facts. |
+| **Let code decide how often** | "Use a catchphrase sometimes" led to one in every answer. Now only every third prompt contains one. |
+| **Words that fit the rating** | Below 1000, the coach uses no jargon. Above 1800, technical terms are fine. |
+| **A retry names the problem** | The second attempt is told what was wrong: a move that is not in the facts, the wrong speaker ("my bishop"), or a number written as a word. |
+
+## Evaluation at a glance
+
+**Does the coach ever say something about chess that is not in the facts?** These are the results of all test runs with both local models, `qwen3:4b-instruct` and `qwen3.5:9b-q4_K_M`:
+
+| Test | Answers | Moves and squares named | Not in the facts, as written by the model | **As shown to the player** |
+|---|---|---|---|---|
+| [3 whole games](#results) | 430 | 1,680 | 0 | **0** |
+| [The same games with the human view](#does-the-coach-stick-to-it) | 418 | 2,105 | 1 | **0** |
+| [5 coaches with the player's history](#does-it-work) | 190 | 968 | 1 | **0** |
+
+In [18 study plans](#how-the-study-plan-stays-truthful) with 235 statistics, every number was in the profile.
+
+**What is the fact sheet worth?** The same hosted model explained 50 moves twice: once with the fact sheet, and once with nothing but the moves of the game. These are its answers before any correction ([details](#what-the-fact-sheet-is-worth)):
+
+| | With the fact sheet | Without |
+|---|---|---|
+| Moves and squares that are not in the facts | 0% | 49% |
+| After an error: names a move as good as the best one | 100% | 20% |
+| Praises an error or blames a good move | 0% | 20% |
+
+**Does fine-tuning help?** On 114 moves of unseen games, 98% of the trained model's answers passed every check at once, compared with 86% before the training ([details](#is-it-better)).
+
+Other parts were measured too: [whether the heatmap shows what matters](#does-the-heatmap-show-what-matters), [how well the rating conversion works](#ratings) and [how close the accuracy comes to Chess.com's](#move-labels).
+
+A low number of invented moves does not make an explanation good. [Known limitations](#known-limitations) lists what the checks cannot see.
 
 ## The player profile
 
@@ -367,12 +480,6 @@ With the fact sheet, the same model made none of these mistakes.
 - **Show Moves, Best, Retry and Next** use engine results only, not the language model. Retry accepts every move that is practically as good as the best one.
 - **The coach is an original character,** drawn as SVG.
 
-Limits to know about:
-
-- The validator checks what is named, not every relation between the things it names. "Your opponent's pawn takes your knight" can pass when it was really the bishop that takes, as long as each piece stands where the sentence says.
-- What a player wanted with a move is a guess, based on what the move does on the board. The coach says "probably".
-- The small default model writes more plainly than the larger one and sometimes leaves out details.
-
 ### The profile
 
 - **The expected points that a weakness costs decide its rank,** not how often it happens. Ten small slips matter less than three lost queens.
@@ -380,12 +487,6 @@ Limits to know about:
 - **A fork or pin counts only if it wins something.** In real games, 21 of 57 forks on the board won nothing.
 - **A review that you open goes first.** Background work never queues more positions than there are engines.
 - **At most 2 of the 3 topics are tactical weaknesses,** so that a plan can also cover an opening, a phase or the clock.
-
-Limits to know about:
-
-- The check of the study plan looks at numbers, not at every conclusion. "This shows you can handle sharp positions" can pass after a true statistic.
-- "Under 10% of the clock" needs clock times, so daily games do not count there.
-- An opening with 4 games is enough for the plan to mention it. That is a hint, not proof.
 
 ### Coaches and history
 
@@ -395,11 +496,6 @@ Limits to know about:
 - **An explanation is written again if what it says about your history has changed,** for example after more games have been analyzed.
 - **The history runs with one engine,** so that a review you open meanwhile stays fast.
 - **There is no fine-tuned model per player.** The specification lists it as optional, for the case that everything else works and a player has 200 analyzed games. Facts in the prompt do the same job, can be checked, and are up to date after every game.
-
-Limits to know about:
-
-- The validator checks facts, not taste. A character can be repetitive or not very funny, above all with the small model.
-- A player with 500 games in one month has no earlier games to compare with, so no changes are shown.
 
 ### The human model
 
@@ -426,7 +522,37 @@ The rules follow section 4 of the specification. These are the places where real
 - **A sacrifice the opponent should decline** can still be Brilliant, but only if it was also the only good move. The Greek gift (Bxh7+) is the usual example.
 - **The later search wins a disagreement.** A short search can overlook a strong move and rate it far higher once it has been played. Such a move then counts as the best move of the position before it. Without this, Fischer's 11...Na4 in the "Game of the Century" was Brilliant in only 4 of 8 runs; with it, in all 8.
 
-Limits to know about:
+## Known limitations
+
+### The coach's answers
+
+- The validator checks what is named, not every relation between the things it names. "Your opponent's pawn takes your knight" can pass when it was really the bishop that takes, as long as each piece stands where the sentence says.
+- What a player wanted with a move is a guess, based on what the move does on the board. The coach says "probably".
+- The small default model writes more plainly than the larger one and sometimes leaves out details.
+
+### The profile and the study plan
+
+- The check of the study plan looks at numbers, not at every conclusion. "This shows you can handle sharp positions" can pass after a true statistic.
+- "Under 10% of the clock" needs clock times, so daily games do not count there.
+- An opening with 4 games is enough for the plan to mention it. That is a hint, not proof.
+
+### Characters and history
+
+- The validator checks facts, not taste. A character can be repetitive or not very funny, above all with the small model.
+- A player with 500 games in one month has no earlier games to compare with, so no changes are shown.
+
+### The fine-tuned model
+
+- It was tested on 114 moves, all from Lichess games and all with the default coach's prompt. The marks for quality come from another language model, not from people.
+- It learned from another model's explanations, and no chess teacher has read them. A sentence can be supported by the facts and still miss the most important point.
+- The closing advice is general text that no check covers.
+
+### The human view
+
+- It explains what Maia-3 predicts, not what this player was thinking. Maia-3 itself is right about every second move (53% in our test).
+- Chess.com ratings have to be converted to Lichess ratings first. The conversion is an average and can be off for a single player.
+
+### Move labels
 
 - Labels approximate Chess.com's and will not always match, because its exact model is not public. Over 110 real games, our accuracy averaged 90.8 against Chess.com's 83.1, with a correlation of 0.92. The app calls it "approximate accuracy".
 - Stockfish runs on a time limit, so a move close to a boundary (Best or Excellent, Inaccuracy or Mistake) can get a different label on another machine. Results are cached, so a game you have analyzed keeps its labels.
