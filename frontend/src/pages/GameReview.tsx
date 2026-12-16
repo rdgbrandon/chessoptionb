@@ -1,5 +1,5 @@
 import { Link, useParams } from 'react-router'
-import { gameUrl, type GameDetail } from '../api'
+import { FEATURES_URL, gameUrl, type Features, type GameDetail } from '../api'
 import GameViewer from '../components/GameViewer'
 import { Failure, Loading } from '../components/Status'
 import { useAnalysis } from '../hooks/useAnalysis'
@@ -9,6 +9,7 @@ import { capitalize, formatDate, formatTimeControl } from '../lib/format'
 export default function GameReview() {
   const { username = '', gameId = '' } = useParams()
   const { data: game, error, retry } = useJson<GameDetail>(gameUrl(gameId))
+  const { data: features } = useJson<Features>(FEATURES_URL)
   const analysis = useAnalysis(gameId)
 
   const backLink = (
@@ -37,6 +38,7 @@ export default function GameReview() {
       username={username}
       analysis={analysis.state}
       onRetryAnalysis={analysis.retry}
+      hasHumanModel={features?.human_model}
       header={
         <>
           {backLink}

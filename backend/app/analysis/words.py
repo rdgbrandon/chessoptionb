@@ -17,11 +17,11 @@ def describe_move(board: chess.Board, move: chess.Move) -> str:
         wing = "kingside" if board.is_kingside_castling(move) else "queenside"
         text = f"{side}'s king castles {wing}"
     else:
-        mover = _owned(board, move.from_square)
+        mover = owned(board, move.from_square)
         if board.is_en_passant(move):
             text = f"{mover} takes {_side(not board.turn)}'s pawn en passant, landing on {target}"
         elif board.is_capture(move):
-            text = f"{mover} takes {_owned(board, move.to_square)}"
+            text = f"{mover} takes {owned(board, move.to_square)}"
         else:
             text = f"{mover} moves to {target}"
         if move.promotion:
@@ -49,7 +49,7 @@ def why_illegal(board: chess.Board, san: str) -> str:
     letter, file, rank, square, _ = parts.groups()
     side, target = board.turn, chess.parse_square(square)
     if board.color_at(target) == side:
-        return f"{_owned(board, target)} is in the way"
+        return f"{owned(board, target)} is in the way"
     piece = chess.PIECE_SYMBOLS.index(letter.lower()) if letter else chess.PAWN
     if piece == chess.PAWN:
         file = file or square[0]  # "d5" is never a capture.
@@ -81,7 +81,7 @@ def _why_no_castling(board: chess.Board, kingside: bool) -> str:
         return f"{_side(side)}'s rook is no longer on {chess.square_name(rook)}"
     if not board.castling_rights & chess.BB_SQUARES[rook]:
         return f"{_side(side)}'s king or rook has already moved"
-    if blockers := [_owned(board, square) for square in chess.SquareSet.between(king, rook) if board.piece_at(square)]:
+    if blockers := [owned(board, square) for square in chess.SquareSet.between(king, rook) if board.piece_at(square)]:
         names = ", ".join(blockers[:-1]) + " and " * (len(blockers) > 1) + blockers[-1]
         return f"{names} {'is' if len(blockers) == 1 else 'are'} between the king and the rook"
     if board.is_check():
@@ -96,7 +96,7 @@ def _attacker(board: chess.Board, target: chess.Square) -> str:
     """One piece of the other side that attacks the square, seen as if the king had already left its place."""
     without_king = board.copy(stack=False)
     without_king.remove_piece_at(board.king(board.turn))
-    return _owned(board, min(without_king.attackers(not board.turn, target), key=lambda square: value_at(board, square) or 100))
+    return owned(board, min(without_king.attackers(not board.turn, target), key=lambda square: value_at(board, square) or 100))
 
 
 def _purposes(board: chess.Board, move: chess.Move) -> Iterator[str]:
@@ -115,7 +115,7 @@ def _purposes(board: chess.Board, move: chess.Move) -> Iterator[str]:
     for target in after.attacks(move.to_square) & chess.SquareSet(after.occupied_co[not side]):
         if target in board.attacks(move.from_square):
             continue
-        name = _owned(after, target)
+        name = owned(after, target)
         if _is_worth_attacking(after, move.to_square, target):
             yield f"attacks {name}"
         elif value_at(after, target) == value_at(after, move.to_square):
@@ -123,7 +123,7 @@ def _purposes(board: chess.Board, move: chess.Move) -> Iterator[str]:
 
     for square in chess.SquareSet(board.occupied_co[side]) - chess.SquareSet([move.from_square]):
         if after.color_at(square) == side and _was_saved(board, after, square, square):
-            yield f"protects {_owned(after, square)}"
+            yield f"protects {owned(after, square)}"
 
     if board.piece_type_at(move.from_square) != chess.KING and chess.BB_SQUARES[move.to_square] & chess.BB_CENTER:
         yield f"places {piece} in the center"
@@ -139,7 +139,7 @@ def _side(color: chess.Color) -> str:
     return chess.COLOR_NAMES[color].capitalize()
 
 
-def _owned(board: chess.Board, square: chess.Square) -> str:
+def owned(board: chess.Board, square: chess.Square) -> str:
     """For example "White's knight on f3". The owner is always named: without it, small models mix up the sides."""
     return f"{_side(board.color_at(square))}'s {_piece(board, square)} on {chess.square_name(square)}"
 

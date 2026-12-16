@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Chessboard } from 'react-chessboard'
 import type { Classification } from '../api'
 import { CLASSIFICATIONS } from '../lib/classification'
+import { BEST_MOVE, HEAT, PLAYED_MOVE } from '../lib/colors'
 import type { Side } from '../lib/pgn'
 import ClassificationBadge from './ClassificationBadge'
 import { pieces } from './pieces'
@@ -9,8 +10,9 @@ import { pieces } from './pieces'
 const LIGHT = '#edeed6'
 const DARK = '#7b955e'
 const LAST_MOVE = '#ffee46'
-const BEST_MOVE = '#4d8a1f'
 const SELECTED = '#8ab8e3'
+/** Squares with less weight than this are left alone. */
+const FAINTEST_HEAT = 0.15
 
 interface BoardProps {
   fen: string
@@ -20,6 +22,10 @@ interface BoardProps {
   classification?: Classification
   /** The move to recommend with an arrow, in UCI notation. */
   bestMove?: string
+  /** A move from this position to compare it with, in UCI notation. */
+  playedMove?: string
+  /** A heatmap: weights from 0 to 1 by square. */
+  heat?: Record<string, number>
   /** Lets the user move a piece, by dragging it or by clicking two squares. Returns whether the move is legal. */
   onMove?: (from: string, to: string) => boolean
 }
@@ -27,12 +33,19 @@ interface BoardProps {
 const notation = { fontSize: 'clamp(10px, 1.5vw, 16px)', fontWeight: 600 }
 
 /** Board showing one position. Read-only unless `onMove` is given. */
-export default function Board({ fen, orientation, lastMove, classification, bestMove, onMove }: BoardProps) {
+export default function Board({ fen, orientation, lastMove, classification, bestMove, playedMove, heat, onMove }: BoardProps) {
   const [selected, setSelected] = useState<string | null>(null)
   const color = classification ? CLASSIFICATIONS[classification].color : LAST_MOVE
   // An inset shadow tints the square without replacing its own color.
   const tint = (squareColor: string) => ({ boxShadow: `inset 0 0 0 100px ${squareColor}80` })
+  const arrow = (move: string, arrowColor: string) => ({
+    startSquare: move.slice(0, 2),
+    endSquare: move.slice(2, 4),
+    color: arrowColor,
+  })
+  const heated = Object.entries(heat ?? {}).filter(([, weight]) => weight >= FAINTEST_HEAT)
   const squareStyles = {
+    ...Object.fromEntries(heated.map(([square, weight]) => [square, { boxShadow: `inset 0 0 0 100px ${HEAT}${alpha(weight)}` }])),
     ...(lastMove && { [lastMove.from]: tint(color), [lastMove.to]: tint(color) }),
     ...(onMove && selected && { [selected]: tint(SELECTED) }),
   }
@@ -44,7 +57,15 @@ export default function Board({ fen, orientation, lastMove, classification, best
   }
 
   return (
-    <div className="relative" data-testid="board" data-fen={fen} data-orientation={orientation} data-best-move={bestMove}>
+    <div
+      className="relative"
+      data-testid="board"
+      data-fen={fen}
+      data-orientation={orientation}
+      data-best-move={bestMove}
+      data-played-move={playedMove}
+      data-heat={heat && heated.map(([square]) => square).join(' ')}
+    >
       <Chessboard
         options={{
           id: 'review',
@@ -59,9 +80,10 @@ export default function Board({ fen, orientation, lastMove, classification, best
           onSquareClick: ({ piece, square }) => clickSquare(square, piece !== null),
           allowDrawingArrows: false,
           animationDurationInMs: 180,
-          arrows: bestMove
-            ? [{ startSquare: bestMove.slice(0, 2), endSquare: bestMove.slice(2, 4), color: BEST_MOVE }]
-            : [],
+          arrows: [
+            ...(playedMove ? [arrow(playedMove, PLAYED_MOVE)] : []),
+            ...(bestMove ? [arrow(bestMove, BEST_MOVE)] : []),
+          ],
           boardStyle: { borderRadius: 4, overflow: 'hidden' },
           lightSquareStyle: { backgroundColor: LIGHT },
           darkSquareStyle: { backgroundColor: DARK },
@@ -80,6 +102,12 @@ export default function Board({ fen, orientation, lastMove, classification, best
     </div>
   )
 }
+
+/** The last two digits of a color: the strongest square still lets the board shine through. */
+const alpha = (weight: number) =>
+  Math.round(weight * 0.8 * 255)
+    .toString(16)
+    .padStart(2, '0')
 
 /** Position of a badge centered on the top right corner of a square, kept inside the board. */
 function cornerOf(square: string, orientation: Side) {

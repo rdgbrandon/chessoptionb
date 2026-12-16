@@ -2,7 +2,7 @@
 
 An AI chess coach for Chess.com players. It imports your games, analyzes them with Stockfish, classifies every move with deterministic rules, and uses an LLM to explain the results. The LLM only ever explains facts that Stockfish or code has verified.
 
-**Status:** Milestones 1 to 4 are done. Enter a Chess.com username and pick one of the latest 20 games. Stockfish reviews it: an evaluation bar and graph, a label on every move, and an approximate accuracy for both players. Then the coach sums up the game, explains any move on request, plays the engine's lines on the board, lets you retry a mistake, and answers questions. The coach runs on a local model by default, so it needs no API key. See [CLAUDE.md](CLAUDE.md) for the full specification.
+**Status:** Milestones 1 to 4b are done. Enter a Chess.com username and pick one of the latest 20 games. Stockfish reviews it: an evaluation bar and graph, a label on every move, and an approximate accuracy for both players. Then the coach sums up the game, explains any move on request, plays the engine's lines on the board, lets you retry a mistake, and answers questions. Optionally, a model of human play shows what other players of your level would have done, and which pieces draw them to a move. The coach runs on a local model by default, so it needs no API key. See [CLAUDE.md](CLAUDE.md) for the full specification.
 
 ## Run it
 
@@ -55,6 +55,12 @@ docker compose exec ollama ollama pull qwen3:4b-instruct
 
 To use a hosted model instead, set `LLM_PROVIDER=api`, `API_VENDOR` (`anthropic` or `openai`) and the matching key in `.env`. `API_MODEL` is optional for Anthropic (the default is `claude-opus-5-5`) and required for OpenAI.
 
+### What other players would do (optional)
+
+Set `MAIA_ENABLED=true` in `.env` and start the app again. The first start installs [Maia-3](https://github.com/CSSLab/maia3), which needs about 600 MB of disk space and no graphics card. With Docker, add `--build`.
+
+Every move in the review then has a **Human view** button, and the coach mentions how common a move is at your level. Without Maia, everything else works the same.
+
 ### Deploy to Vercel
 
 `vercel.json` puts the frontend and the backend's Docker image, Stockfish included, behind one address. Run `vercel deploy --prod` from the repository root. The project needs the framework preset "Services" and these environment variables:
@@ -79,13 +85,14 @@ Google Gemini works through the OpenAI option: set `API_VENDOR=openai`, `OPENAI_
 make test        # or: python scripts/run.py test
 ```
 
-The tests use recorded Stockfish output, so they run without Stockfish. One extra test uses the real engine and is skipped when there is none. To record the output again, run `python -m tests.record_fixtures` from `backend/`, using the Python in `backend/.venv`.
+The tests use recorded Stockfish output, so they run without Stockfish. One extra test uses the real engine and a few use the real Maia-3; they are skipped if those are not installed. To record the output again, run `python -m tests.record_fixtures` from `backend/`, using the Python in `backend/.venv`.
 
 ## Layout
 
 - `backend/`: FastAPI app. All routes are under `/api`.
 - `frontend/`: React, Vite, TypeScript and Tailwind. The dev server and the nginx image both proxy `/api` to the backend, so no CORS setup is needed.
 - `backend/app/analysis/`: the move classification rules, all plain code.
+- `backend/app/analysis/human_model.py` and `maia.py`: what players of a level would play, and why.
 - `backend/app/coach/`: the coach. `factsheet.py` and `key_points.py` write the facts, `prompts.py` holds every prompt, `validator.py` checks the answers, `tools.py` holds the engine lookups and `providers/` the language models.
 - `backend/data/openings.tsv`: named openings from [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0).
 - `scripts/run.py`: the task runner behind the Makefile.
@@ -133,6 +140,67 @@ So that the validator does not grade itself, a separate script replayed the move
 
 The second attempts had other reasons. The larger model sometimes writes "my bishop" in the role of the opponent, gives the opponent's winning chances to the student, or writes numbers as words. The validator catches all three.
 
+## Why a human plays a move
+
+Stockfish says what is best. [Maia-3](https://arxiv.org/abs/2605.19091) says what people do: it was trained on Lichess games to predict the move that a player of a given rating would make. The Human view puts both next to each other, on the board before the move: the played move in orange, Stockfish's choice in green, and a heatmap of the pieces that speak most for the played move.
+
+For example, in the rapid game of the 594-rated player, Maia expects the blunder 10. Nd5 from about 1 in 100 players of that level. 67 would have taken the pawn with dxe5, which is also the engine's choice.
+
+**The heatmap** comes from Integrated Gradients. It starts from an empty board, puts the pieces on it step by step, and adds up how much each one changes the score of *the move that was played*. The app checks every time that the parts add up to the whole, within 0.01, and shows no heatmap if they do not.
+
+**It explains the prediction, not the player.** Nobody knows what this player was thinking, so the coach may say "players at your level are often drawn to the pawn on e5" but not "you played this because of the pawn on e5". The validator enforces it: as a reason why players choose a move, the coach may only name squares that the model gave, and a percentage must belong to the move it is mentioned with. If fewer than 5% of players would make the move, the app calls it unusual and shows no heatmap, because there is no prediction to explain.
+
+### Does the heatmap show what matters?
+
+If it does, taking the highlighted pieces off the board must change Maia's mind more than taking random ones. This is how far the probability of the played move falls, in percentage points, when 3 pieces are removed:
+
+| Game | Moves | Integrated Gradients | BlurIG | Random pieces |
+|---|---|---|---|---|
+| Morphy at the Opera | 31 | **48.8** | 48.1 | 20.8 |
+| Byrne against Fischer | 63 | **45.5** | 43.2 | 15.4 |
+| Rapid game, 594-rated player | 81 | **33.7** | 32.2 | 12.4 |
+| All | 175 | **40.6** | 39.0 | 15.0 |
+| All, but never removing the piece that moves | 175 | **36.1** | 32.5 | 9.2 |
+
+The last row is the harder test, because a move obviously depends on the piece that makes it. Integrated Gradients beats the average of 20 random choices on 98% of the moves, and on 95% in the harder test.
+
+BlurIG, which starts from a blurred board instead of an empty one, is here for comparison only. It does a little worse, and it passes through positions that cannot exist, with pieces spread over several squares.
+
+Repeat the test with `python -m tests.check_heatmap` from `backend/`.
+
+### Does the coach stick to it?
+
+With Maia switched on, both local models explained every move of the same 3 games again:
+
+| | `qwen3:4b-instruct` | `qwen3.5:9b-q4_K_M` |
+|---|---|---|
+| Answers | 209 | 209 |
+| Sentences about what draws players to a move | 131 | 123 |
+| ...that name a square the model did not give | 0 | 0 |
+| Moves and squares named | 1,070 | 1,035 |
+| Not in the facts, as written by the model | 0 | 1 |
+| **Not in the facts, as shown to the student** | **0** | **0** |
+| Answers that needed a second attempt, for any reason | 8 | 35 |
+| Sentences dropped | 2 | 7 |
+
+There are more second attempts than without Maia. Most often, the larger model writes "players at your level" about a move of the opponent, or calls the opponent's own queen "your queen". The validator also rejected three correct percentages, which has been fixed since.
+
+### Ratings
+
+Maia-3 was trained on Lichess *blitz* games, so it needs a Lichess blitz rating. The app converts your Chess.com rating with the equal ratings that [ChessGoals](https://chessgoals.com/rating-comparison/) published in July 2026, and fills in the values between them:
+
+| Chess.com bullet | Chess.com blitz | Chess.com rapid | Lichess blitz |
+|---|---|---|---|
+| 550 | 500 | 815 | 1090 |
+| 920 | 1000 | 1255 | 1425 |
+| 1385 | 1500 | 1655 | 1755 |
+| 1900 | 2000 | 1995 | 2080 |
+| 2915 | 3000 | 2430 | 2745 |
+
+There is no data for daily games, so a daily rating is treated like a rapid one. Outside the table, the app extends the nearest section and stays between 400 and 3000.
+
+The conversion helps. Over 7,011 moves from 120 real games, Maia predicted 53.1% of the moves with converted ratings and 49.4% with the original ones.
+
 ## Design decisions
 
 - **The Makefile calls a Python script.** Windows has no `make` by default, and the project should start with one command everywhere.
@@ -159,6 +227,13 @@ Limits to know about:
 - What a player wanted with a move is a guess, based on what the move does on the board. The coach says "probably".
 - The small default model writes more plainly than the larger one and sometimes leaves out details.
 
+### The human model
+
+- **Maia sees only the current position.** It can also take the 8 last ones, which predicts slightly better: 54.9% instead of 53.1% of the moves in the same 120 games. But then part of the explanation would belong to pieces that are no longer there. Repeating the current position is also what Maia's own engine does by default.
+- **The board shows the position before the move,** because that is where the player had to choose.
+- **A piece counts as a reason only if it weighs at least 40% as much as the strongest one.** With a lower limit, the coach claimed that the enemy king on e8 draws players to 1. d4.
+- **It is off by default,** because PyTorch is large. It is not part of the Vercel deployment.
+
 ### Move classification
 
 The rules follow section 4 of the specification. These are the places where real games showed that a rule needed to be more precise:
@@ -174,3 +249,12 @@ Limits to know about:
 - Labels approximate Chess.com's and will not always match, because its exact model is not public. Over 110 real games, our accuracy averaged 90.8 against Chess.com's 83.1, with a correlation of 0.92. The app calls it "approximate accuracy".
 - Stockfish runs on a time limit, so a move close to a boundary (Best or Excellent, Inaccuracy or Mistake) can get a different label on another machine. Results are cached, so a game you have analyzed keeps its labels.
 - A sacrifice in an already won position is never Brilliant, as the specification says. This includes Morphy's 16.Qb8+ in the Opera game, which is labelled Great.
+
+## License
+
+This project is released under the [GNU Affero General Public License, version 3](LICENSE), because it uses the code of [Maia-3](https://github.com/CSSLab/maia3), which has the same license. If you let others use a changed version over a network, you have to offer them its source code.
+
+- **Maia-3's weights** are downloaded from [Hugging Face](https://huggingface.co/UofTCSSLab/Maia3-5M) and are not part of this repository. The model card names no license of its own for them and refers to the code repository, which is under the AGPL-3.0.
+- **The opening names** are from lichess-org/chess-openings (CC0).
+
+Maia-3 is described in: Daniel Monroe, George Eilender, Philip Chalmers, Zhenwei Tang and Ashton Anderson, [Chessformer: A Unified Architecture for Chess Modeling](https://openreview.net/forum?id=2ltBRzEHyd), ICLR 2026.

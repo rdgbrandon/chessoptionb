@@ -85,6 +85,33 @@ CASTLING_CLAIMS = [
     ),
 ]
 
+# Claims about what players of some level do. They need a "human_model" in the facts.
+OTHER_PLAYERS = re.compile(
+    r"\b(?:players?|people|opponents?)\s+(?:\w+\s+)?(?:at|of|around|on|with|from)\s+(?:\w+(?:['’]s)?\s+){0,3}(?:level|rating|strength)\b"
+    r"|\b(?:at|for) (?:your|their|this|that) (?:opponent['’]s )?(?:level|rating)\b",
+    re.IGNORECASE,
+)
+# Goes on about those players: "Their most common choice is dxe5 (66%)."
+ABOUT_THEM = re.compile(r"\b(?:of|most|many|few|these|those|such|other) (?:\w+ )?(?:them|players)\b|\bcommon\b", re.IGNORECASE)
+# What draws those players to a move. Only the squares of the human model may be named as the reason.
+ATTRACTION = re.compile(
+    r"\b(?:drawn|attracted|tempted|lured) (?:to|towards?|by|in|into)\b"
+    r"|\b(?:catch(?:es|ing)?|caught|draws?|drawing|drew|attracts?|attracting) (?:\w+(?:['’]s)? ){0,3}(?:eyes?|attention)\b",
+    re.IGNORECASE,
+)
+# The same without such a word: "86% of players would play Kg1, because they see the bishop on c4."
+REASON = re.compile(r"\b(?:because|since|as they|noting|noticing|seeing|they (?:see|notice|spot))\b", re.IGNORECASE)
+# "About 16% would play this, though Nf6 is more common": the 16% belong to the played move.
+THE_PLAYED_MOVE = re.compile(r"\b(?:this|that|it|play(?:ed)? here)\b", re.IGNORECASE)
+YOUR_LEVEL = re.compile(r"\byour (?:own )?(?:level|rating|strength)\b", re.IGNORECASE)
+OPPONENTS_LEVEL = re.compile(r"\bopponent['’]s (?:level|rating|strength)\b", re.IGNORECASE)
+# The human model knows nothing about this game's players: "you were drawn to the pawn" cannot be known.
+MIND_READING = re.compile(
+    r"\byou(?:r opponent)? (?:was|were|got|is|are|felt) (?:\w+ )?(?:drawn|attracted|tempted|lured)\b"
+    r"|\b(?:caught|drew|attracted) your (?:opponent['’]s )?(?:eyes?|attention)\b",
+    re.IGNORECASE,
+)
+
 PERCENTAGE = re.compile(r"(\d+(?:\.\d+)?)\s?(?:%|percent)")
 # "seven percent" cannot be compared with the facts.
 SPELLED_OUT = re.compile(r"\b[a-z-]+ percent\b", re.IGNORECASE)
@@ -102,7 +129,9 @@ THEIR_CHANCES = re.compile(
 )
 # The student never sees the fact sheet, so the answer must not talk about it. And the coach is not one of the players.
 LEAKS = re.compile(
-    r"\b(?:the|these) facts\b|\bkey points?\b|\b(?:is|are) (?:not )?listed\b|\bthe student\b|\b(?:my|mine)\b", re.IGNORECASE
+    r"\b(?:the|these) facts\b|\bkey points?\b|\b(?:is|are) (?:not )?listed\b|\bthe student\b|\b(?:my|mine)\b"
+    r"|\bhuman[ _]model\b|\bdo not (?:call|speculate)\b",
+    re.IGNORECASE,
 )
 NEGATION = re.compile(r"\b(?:no|not|never|without|nothing|none)\b|n['’]t\b", re.IGNORECASE)
 SENTENCE_END = re.compile(r"[.!?]+[\"”')]*\s+|\n+")
@@ -138,6 +167,11 @@ class Grounding:
     # Winning chances by color.
     chances: dict[str, set[int]] = field(default_factory=lambda: {color: set() for color in chess.COLOR_NAMES})
     accuracies: set[int] = field(default_factory=set)
+    # From the human model: how many players of the mover's level would play a move, and the squares that speak for it.
+    human_shares: dict[str, set[int]] = field(default_factory=dict)
+    human_played: set[str] = field(default_factory=set)
+    human_squares: set[str] = field(default_factory=set)
+    human_sides: set[str] = field(default_factory=set)
     # The numbers that belong to each key moment of the game, by its move.
     moments: dict[str, set[int]] = field(default_factory=dict)
     text: str = ""
@@ -151,6 +185,8 @@ class Grounding:
                 self.add_facts(value, key if key in ACCURACY_KEYS else name, side)
             if "win_pct_before" in facts:
                 self._add_moment(facts)
+            if "played_prob" in facts:
+                self._add_human_model(facts)
         elif isinstance(facts, list):
             for value in facts:
                 self.add_facts(value, key, side)
@@ -191,6 +227,14 @@ class Grounding:
         alone._add_chance(facts["side"], facts["win_pct_before"])
         for san in {facts["san"], facts.get("best_san", facts["san"])}:
             self.moments.setdefault(normalize(san), set()).update(*alone.chances.values())
+
+    def _add_human_model(self, facts: dict) -> None:
+        self.human_squares.update(facts["top_squares"])
+        self.human_sides.add(facts["side"])
+        self.human_played.add(normalize(facts["san"]))
+        top = facts["top_move"]
+        for san, share in ((facts["san"], facts["played_prob"]), (top["san"], top["prob"])):
+            self.human_shares.setdefault(normalize(san), set()).update(_roundings(100 * share))
 
     def _add_position(self, fen: str) -> None:
         for square, piece in chess.Board(fen).piece_map().items():
@@ -263,6 +307,7 @@ def check(text: str, grounding: Grounding, earlier: str = "") -> Check:
         for match in pattern.finditer(text):
             if not any(needle in grounding.text for needle in evidence):
                 found.unverified_claims.append(match[0].lower())
+    found.unverified_claims += _wrong_about_players(text, grounding)
     for sentence in sentences(text):
         if NEGATION.search(sentence):
             continue  # "It is not pinned" claims no tactic.
@@ -271,6 +316,30 @@ def check(text: str, grounding: Grounding, earlier: str = "") -> Check:
             if match and not any(needle in grounding.text for needle in evidence):
                 found.unverified_claims.append(match[0].lower())
     return found
+
+
+def _wrong_about_players(text: str, grounding: Grounding) -> Iterator[str]:
+    """Claims about players of some level, and about what draws them to a move, that the human model does not make."""
+    for match in MIND_READING.finditer(text):
+        yield f"the phrase “{match[0]}”, which nobody can know"
+    for sentence in sentences(text):
+        others = list(OTHER_PLAYERS.finditer(sentence))
+        if not grounding.human_shares:
+            yield from (match[0] for match in others)
+        for side, level in ((True, YOUR_LEVEL), (False, OPPONENTS_LEVEL)):
+            color = chess.COLOR_NAMES[grounding.student_is_white == side]
+            if others and grounding.human_sides and color not in grounding.human_sides and level.search(sentence):
+                yield f"“{level.search(sentence)[0]}”, when the move is by the other player"
+        claim = ATTRACTION.search(sentence)
+        if claim and not grounding.human_squares:
+            yield claim[0]
+        if not claim and not (others and REASON.search(sentence)):
+            continue
+        # "The pawn on e5 draws them to Nxe5": a move is not a reason.
+        moves = {match.span() for match in moves_in(sentence) if normalize(match[0]) in grounding.moves}
+        for square in SQUARE.finditer(sentence):
+            if square.span() not in moves and square[0] not in grounding.human_squares:
+                yield f"{square[0]} as something that catches players’ eyes"
 
 
 def _roundings(value: float) -> set[int]:
@@ -287,6 +356,13 @@ def _wrong_numbers(text: str, grounding: Grounding, earlier: str) -> Iterator[st
         about = _moves_named(sentence) or _moves_named(earlier)[-1:]
         if about and all(move in grounding.moments for move in about):
             allowed &= set().union(*(grounding.moments[move] for move in about))
+        others = OTHER_PLAYERS.search(sentence)
+        if others or ABOUT_THEM.search(sentence):
+            named = {move for move in _moves_named(sentence) if move in grounding.human_shares}
+            if THE_PLAYED_MOVE.search(sentence):
+                named |= grounding.human_played
+            shares = set().union(*(grounding.human_shares[move] for move in named or grounding.human_shares))
+            allowed = shares if others and not own and not theirs else allowed | shares
         for number in PERCENTAGE.findall(sentence):
             if round(float(number)) not in allowed | grounding.accuracies:
                 yield number

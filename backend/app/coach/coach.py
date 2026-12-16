@@ -1,5 +1,6 @@
 """Turns facts into an answer: runs the model and its tools, and lets only verified sentences through."""
 
+import asyncio
 import json
 import re
 import time
@@ -11,10 +12,11 @@ from sqlalchemy import Engine
 from sqlmodel import Session
 
 from app.analysis.classify import Classification
+from app.analysis.human_model import HumanModel, predict_move
 from app.analysis.key_moments import key_moments
 from app.analysis.words import why_illegal
 from app.coach import prompts
-from app.coach.factsheet import AnalyzedGame, game_sheet, moment, move_sheet, notable_moves
+from app.coach.factsheet import AnalyzedGame, game_sheet, human_facts, moment, move_sheet, notable_moves
 from app.coach.key_points import threats
 from app.coach.providers.base import Message, Original, Provider, ProviderError, ToolCall, Usage
 from app.coach.student_view import student_view
@@ -70,20 +72,21 @@ class _Attempt:
 
 
 class Coach:
-    def __init__(self, provider: Provider, database: Engine):
+    def __init__(self, provider: Provider, database: Engine, human_model: HumanModel | None = None):
         self._provider = provider
         self._database = database
+        self._human_model = human_model
 
     async def explain(
         self, game: AnalyzedGame, ply: int, toolbox: ToolBox, student_is_white: bool
     ) -> AsyncIterator[Event]:
-        sheet = move_sheet(game, ply, student_is_white)
+        sheet = await self._sheet(game, ply, student_is_white)
         classification = game.review.moves[ply - 1].classification
         if classification == Classification.BRILLIANT:
             sheet["if_accepted"] = await toolbox.accepted_offers(ply)
         task = Task(
             kind="explain",
-            prompt_version="EXPLAIN_MOVE_V1",
+            prompt_version="EXPLAIN_MOVE_V2" if "human_model" in sheet else "EXPLAIN_MOVE_V1",
             messages=[
                 Message("system", prompts.system_prompt(game.rating(student_is_white))),
                 Message("user", prompts.explain_move(sheet, classification, student_is_white)),
@@ -115,7 +118,7 @@ class Coach:
     async def chat(
         self, game: AnalyzedGame, ply: int, turns: list[ChatTurn], toolbox: ToolBox, student_is_white: bool
     ) -> AsyncIterator[Event]:
-        current = move_sheet(game, ply, student_is_white) if ply else None
+        current = await self._sheet(game, ply, student_is_white) if ply else None
         overview = game_sheet(game, student_is_white)
         notable = notable_moves(game, student_is_white)
         board = game.positions[ply]
@@ -129,7 +132,7 @@ class Coach:
         rules = prompts.system_prompt(game.rating(student_is_white))
         task = Task(
             kind="chat",
-            prompt_version="COACH_CHAT_V2",
+            prompt_version="COACH_CHAT_V3" if current and "human_model" in current else "COACH_CHAT_V2",
             messages=[
                 Message("system", f"{rules}\n\n{prompts.chat_context(facts, student_is_white)}"),
                 *(Message(turn.role, turn.content) for turn in earlier),
@@ -140,6 +143,15 @@ class Coach:
         )
         async for event in self._answer(task):
             yield event
+
+    async def _sheet(self, game: AnalyzedGame, ply: int, student_is_white: bool) -> dict:
+        """The fact sheet of a move, with what players of that level would do if there is a model for it."""
+        sheet = move_sheet(game, ply, student_is_white)
+        if self._human_model:
+            prediction = await asyncio.to_thread(predict_move, self._human_model, game.game, game.positions, ply)
+            if prediction:
+                sheet["human_model"] = human_facts(game, ply, prediction)
+        return sheet
 
     async def _answer(self, task: Task) -> AsyncIterator[Event]:
         if note := self._load_note(task):

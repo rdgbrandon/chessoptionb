@@ -45,6 +45,16 @@ def install_if_changed(stamp, sources, install):
     stamp.write_text(digest)
 
 
+def maia_enabled(env_file):
+    """Whether MAIA_ENABLED is set, in the environment or in .env."""
+    value = os.environ.get("MAIA_ENABLED")
+    if value is None:
+        lines = env_file.read_text(encoding="utf-8").splitlines()
+        values = [line.split("=", 1)[1] for line in lines if line.startswith("MAIA_ENABLED=")]
+        value = values[-1] if values else ""
+    return value.split("#")[0].strip().lower() in ("true", "1", "yes", "on")
+
+
 def setup():
     npm = shutil.which("npm")
     if not npm:
@@ -59,12 +69,22 @@ def setup():
         print("Creating backend/.venv", flush=True)
         subprocess.check_call(find_python() + ["-m", "venv", str(VENV)])
 
+    def pip_install(*arguments):
+        subprocess.check_call(
+            [str(VENV_PYTHON), "-m", "pip", "install", "-q", "--disable-pip-version-check", *map(str, arguments)]
+        )
+
     def install_backend():
         print("Installing backend dependencies", flush=True)
-        subprocess.check_call(
-            [str(VENV_PYTHON), "-m", "pip", "install", "-q", "--disable-pip-version-check",
-             "-r", str(BACKEND / "requirements-dev.txt")]
-        )
+        pip_install("-r", BACKEND / "requirements-dev.txt")
+
+    maia, maia_no_deps = BACKEND / "requirements-maia.txt", BACKEND / "requirements-maia-no-deps.txt"
+
+    def install_maia():
+        print("Installing Maia (about 600 MB)", flush=True)
+        pip_install("-r", maia)
+        pip_install("--no-deps", "-r", maia_no_deps)
+        subprocess.check_call([str(VENV_PYTHON), "-m", "app.analysis.maia"], cwd=str(BACKEND))
 
     def install_frontend():
         print("Installing frontend dependencies", flush=True)
@@ -75,6 +95,8 @@ def setup():
         [BACKEND / "requirements.txt", BACKEND / "requirements-dev.txt"],
         install_backend,
     )
+    if maia_enabled(env_file):
+        install_if_changed(VENV / ".maia-stamp", [maia, maia_no_deps], install_maia)
     install_if_changed(
         FRONTEND / "node_modules" / ".deps-stamp",
         [FRONTEND / "package-lock.json"],

@@ -1,0 +1,2 @@
+# Install with --no-deps: it asks for the package python-chess, which is stuck at version 1 of chess.
+maia3 @ https://github.com/CSSLab/maia3/archive/1e13597c42d4858b7cfd7cfdae01e297263364b2.zip

@@ -1,6 +1,10 @@
 services:
   backend:
-    build: ./backend
+    build:
+      context: ./backend
+      args:
+        MAIA_ENABLED: ${MAIA_ENABLED:-false}
+        MAIA_MODEL: ${MAIA_MODEL:-maia3-5m}
     env_file:
       - path: .env
         required: false

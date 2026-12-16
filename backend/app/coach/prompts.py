@@ -35,21 +35,32 @@ AUDIENCES_V1 = [
     (None, "The student is a strong player rated {rating}. Be precise; technical terms are fine."),
 ]
 
-EXPLAIN_MOVE_V1 = {
+# V1 is the same without `human`, for moves without a "human_model".
+EXPLAIN_MOVE_V2 = {
     "error": """\
 {who} played {san}. Explain it to me in under 110 words, in this order and without numbering:
-{intent}
+{intent}{human}
 then what goes wrong {for_whom}, from "key_points";
 then why {best} was better {for_whom};
 and last, one sentence with a general principle I can use in other games.""",
     "strong": """\
 {who} played {san}. Explain to me in under 100 words why it is such a good move. Follow "key_points" in their \
 order. If it is a sacrifice, say which piece is left to be taken and, from "if_accepted" or the best reply, what \
-happens then. Compare it with the second-best move. End with one sentence worth remembering.""",
+happens then. Compare it with the second-best move.{human} End with one sentence worth remembering.""",
     "normal": """\
 {who} played {san}. Tell me in under 60 words what it does, from "key_points" alone. If they say that the engine \
-prefers another move, name it. Do not call {san} a mistake, do not speculate about plans, and do not say what is missing.""",
+prefers another move, name it.{human} Do not call {san} a mistake, do not speculate about plans, and do not say what is missing.""",
 }
+
+# About players of the same level. What went on in the mind of this player stays a guess.
+HUMAN_MODEL_V1 = {
+    "error": '\nthen, {how_common};',
+    "strong": " Say {how_common}.",
+    "normal": " Say {how_common}.",
+}
+HOW_COMMON = 'in one sentence from "in_words" of "human_model", how common this move is among players {of_level}'
+# Asked for only if there is an answer: small models make one up otherwise.
+AND_WHY = " and what catches their eye most"
 
 # Left out of the prompt: needed for checking and for tools, but small models get lost in raw lines and lists.
 HIDDEN_FROM_MODEL = frozenset({
@@ -65,6 +76,12 @@ HIDDEN_FROM_MODEL = frozenset({
     "left_unsolved",
     "motifs_after",
     "student_move_counts",
+    # Parts of "human_model", which also says them in words.
+    "source",
+    "rating_used",
+    "played_prob",
+    "top_move",
+    "top_squares",
 })
 # An ordinary move needs no comparison beyond its key points. Given one half of it, models make up the other half.
 HIDDEN_FOR_ORDINARY_MOVES = HIDDEN_FROM_MODEL | {"best"}
@@ -84,7 +101,8 @@ Then write exactly 3 takeaways, each on its own line starting with "- ". Each ta
 drawn from "patterns", "key_moments" or a number in the facts. A takeaway names no moves and no squares, so that it \
 makes sense to someone who has not seen this game. Mention time trouble only if the facts show errors made in it."""
 
-COACH_CHAT_V2 = """\
+# V2 is the same without HUMAN_MODEL_IN_CHAT_V1, for moves without a "human_model".
+COACH_CHAT_V3 = """\
 The student is looking at the position after "current_move" and asks you questions about the game. Answer the last \
 question directly, in under 100 words, from "key_points". For questions about threats, use the "threats" in \
 "position_on_the_board" and what "key_points" say can be taken. Questions about the whole game are answered by \
@@ -93,6 +111,11 @@ in the order they were played; call get_move_facts with a "ply" from that list f
 question about a move that is not in the facts, call analyze_line with "fen_before". If a move is not legal, give only \
 the reason that the facts state. If the question is not about \
 chess, say kindly that you can only help with this game."""
+
+HUMAN_MODEL_IN_CHAT_V1 = """
+"human_model" in "current_move" predicts what players at that level would play, and which pieces catch their eye. Use \
+it for questions about what other players do or why a move is tempting. It does not tell what the student was thinking, \
+and it is no reason for the engine's choice."""
 
 CORRECTION_V1 = """\
 IMPORTANT: an earlier draft was rejected because these are not in the facts: {problems}. Leave them out. Write only \
@@ -114,12 +137,20 @@ def explain_move(sheet: dict, classification: Classification, student_is_white: 
     by_student = sheet["moved_by"] == "student"
     best = sheet["best"]["san"] if isinstance(sheet["best"], dict) else sheet["played"]["san"]
     subject = "I" if by_student else "my opponent"
-    task = EXPLAIN_MOVE_V1[kind].format(
+    human = ""
+    if "human_model" in sheet:
+        has_reason = any("catches their eye" in point for point in sheet["human_model"]["in_words"])
+        of_level = "of that level" if by_student else "at my opponent's level"
+        human = HUMAN_MODEL_V1[kind].format(
+            how_common=HOW_COMMON.format(of_level=of_level) + (AND_WHY if has_reason else "")
+        )
+    task = EXPLAIN_MOVE_V2[kind].format(
         who="I" if by_student else "My opponent",
         intent=(INTENT_V1 if sheet["played"]["purposes"] else NO_INTENT_V1).format(subject=subject),
         san=sheet["played"]["san"],
         best=best,
         for_whom="for me" if by_student else "for my opponent",
+        human=human,
     )
     return _with_facts(student_view(sheet, student_is_white, hidden_facts(classification)), task)
 
@@ -132,7 +163,9 @@ def game_summary(sheet: dict, student_is_white: bool) -> str:
 
 
 def chat_context(facts: dict, student_is_white: bool) -> str:
-    return _with_facts(student_view(facts, student_is_white, HIDDEN_IN_CHAT), COACH_CHAT_V2)
+    has_human_model = "human_model" in (facts["current_move"] or {})
+    task = COACH_CHAT_V3 + (HUMAN_MODEL_IN_CHAT_V1 if has_human_model else "")
+    return _with_facts(student_view(facts, student_is_white, HIDDEN_IN_CHAT), task)
 
 
 def chat_question(question: str, lookups: list[dict], student_is_white: bool) -> str:

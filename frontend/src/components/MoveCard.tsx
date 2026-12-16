@@ -15,6 +15,10 @@ interface MoveCardProps {
   fenBefore: string
   board: BoardViewControls
   explanation?: Answer
+  /** What players of the same level would play, while the board shows that. */
+  humans?: ReactNode
+  /** Switch the comparison with other players on or off. Missing if there is none. */
+  onToggleHumans?: () => void
   onExplain: () => void
   /** Open the chat about this move. */
   onAsk: () => void
@@ -23,7 +27,18 @@ interface MoveCardProps {
 }
 
 /** The coach's word on the current move, shown below it in the move list. */
-export default function MoveCard({ move, review, fenBefore, board, explanation, onExplain, onAsk, onNext }: MoveCardProps) {
+export default function MoveCard({
+  move,
+  review,
+  fenBefore,
+  board,
+  explanation,
+  humans,
+  onToggleHumans,
+  onExplain,
+  onAsk,
+  onNext,
+}: MoveCardProps) {
   const { verdict, ink } = CLASSIFICATIONS[review.classification]
   const whiteLeads = review.evaluation.win_pct >= 50
   const canImprove = hasBetterMove(review, move.uci)
@@ -65,6 +80,7 @@ export default function MoveCard({ move, review, fenBefore, board, explanation, 
       {view?.kind === 'line' && <LineSteps view={view} onSelect={board.showStep} />}
       {view?.kind === 'retry' && <p>{retryMessage(view, move, review)}</p>}
       {!view && (explanation ? <CoachAnswer answer={explanation} onRetry={onExplain} /> : <p>{describe(review, move.uci)}</p>)}
+      {humans && <div className="mt-3 border-t border-white/10 pt-3">{humans}</div>}
 
       <div className="mt-3 flex flex-wrap gap-2">
         {view ? (
@@ -75,6 +91,11 @@ export default function MoveCard({ move, review, fenBefore, board, explanation, 
             {review.continuation.length > 0 && (
               <InnerButton onClick={() => board.playFrom(move.fenAfter, review.continuation, `Best play after ${moveLabel(move)}`)}>
                 Show Moves
+              </InnerButton>
+            )}
+            {onToggleHumans && (
+              <InnerButton onClick={onToggleHumans} pressed={Boolean(humans)}>
+                Human view
               </InnerButton>
             )}
             {explanation && <InnerButton onClick={onAsk}>Ask a question</InnerButton>}
@@ -145,12 +166,14 @@ function Action({ icon, onClick, disabled, primary, children }: ActionProps) {
   )
 }
 
-function InnerButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+/** `pressed` makes it a switch. */
+function InnerButton({ onClick, pressed, children }: { onClick: () => void; pressed?: boolean; children: ReactNode }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="cursor-pointer rounded-md bg-[#4b4a47] px-3 py-1.5 text-sm font-semibold text-ink-muted hover:bg-[#565552] hover:text-white"
+      aria-pressed={pressed}
+      className="cursor-pointer rounded-md bg-[#4b4a47] px-3 py-1.5 text-sm font-semibold text-ink-muted hover:bg-[#565552] hover:text-white aria-pressed:bg-accent aria-pressed:text-white"
     >
       {children}
     </button>

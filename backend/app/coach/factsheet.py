@@ -8,6 +8,7 @@ from functools import cached_property
 import chess
 
 from app.analysis.clock import MoveTime, move_times
+from app.analysis.human_model import Prediction
 from app.analysis.key_moments import key_moments
 from app.analysis.lines import material_change, settled_line
 from app.analysis.motifs import find_motifs
@@ -16,7 +17,7 @@ from app.analysis.review import GameReview, MoveReview, credit_played_moves, rev
 from app.analysis.classify import BEST_MARGIN, ERRORS, GOOD_MARGIN, STRONG, Classification
 from app.analysis.sacrifice import is_sacrifice
 from app.analysis.winprob import move_accuracy, win_pct
-from app.analysis.words import describe_move, purposes
+from app.analysis.words import describe_move, owned, purposes
 from app.coach.key_points import key_points
 from app.db import Game
 from app.engine.stockfish import Line
@@ -142,6 +143,38 @@ def move_sheet(game: AnalyzedGame, ply: int, student_is_white: bool) -> dict:
             "in_time_trouble": time.in_time_trouble,
         }
     return sheet
+
+
+def human_facts(game: AnalyzedGame, ply: int, prediction: Prediction) -> dict:
+    """The `human_model` block: what players of the mover's level would do. It says nothing about this player."""
+    before = game.positions[ply - 1]
+    side, san = chess.COLOR_NAMES[before.turn].capitalize(), game.moves_san[ply - 1]
+    top_san = before.san(prediction.top_move)
+    played, top = _percent(prediction.played_prob), _percent(prediction.top_prob)
+    if prediction.is_unusual:
+        points = [f"{san} is an unusual move for players at {side}'s level: {played} of them would play it."]
+    else:
+        points = [f"{played.capitalize()} of players at {side}'s level would play {san} here."]
+    if top_san != san:
+        points.append(f"Their most common choice is {top_san} ({top}).")
+    origin = game.positions[ply].peek().from_square
+    # That the moved piece matters for its own move needs no mention.
+    if pieces := [owned(before, square) for square in prediction.top_squares if square != origin]:
+        points.append(f"What catches their eye most is {' and '.join(pieces[:2])}.")
+    return {
+        "source": "Maia-3, a model that predicts the moves of human players",
+        "side": side.lower(),
+        "san": san,
+        "rating_used": prediction.rating_used,
+        "played_prob": round(prediction.played_prob, 3),
+        "top_move": {"san": top_san, "prob": round(prediction.top_prob, 3)},
+        "top_squares": [chess.square_name(square) for square in prediction.top_squares],
+        "in_words": points,
+    }
+
+
+def _percent(share: float) -> str:
+    return "fewer than 1%" if share < 0.005 else f"about {100 * share:.0f}%"
 
 
 def score(line: Line, flip: bool = False) -> dict:

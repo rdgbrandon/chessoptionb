@@ -8,14 +8,15 @@ interface JsonState<T> {
 
 const LOADING = { data: null, error: null }
 
-/** Load a JSON resource. It is loading while both `data` and `error` are null. */
-export function useJson<T>(path: string) {
+/** Load a JSON resource. It is loading while both `data` and `error` are null. Without a path, nothing is loaded. */
+export function useJson<T>(path: string | null) {
   const [state, setState] = useState<JsonState<T>>(LOADING)
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
     setState(LOADING)
+    if (path === null) return
     getJson<T>(path, controller.signal).then(
       (data) => setState({ data, error: null }),
       (error: Error) => {

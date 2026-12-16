@@ -1,11 +1,13 @@
 """Answers with invented content have to be caught, and true ones have to pass."""
 
+import chess
 import pytest
 
-from app.coach.factsheet import game_sheet, move_sheet
+from app.analysis.human_model import predict_move
+from app.coach.factsheet import game_sheet, human_facts, move_sheet
 from app.coach.student_view import student_view
 from app.coach.validator import Grounding, check, sentences
-from tests.analyzed import analyzed, ply_of
+from tests.analyzed import FakeHumanModel, analyzed, ply_of
 
 
 def grounding(move: str = "10.Nd5", name: str = "rapid_594", student_is_white: bool = True) -> Grounding:
@@ -107,6 +109,64 @@ def test_notation_may_differ():
     assert problems("After Nd5 comes 0-0.", facts) == []
 
 
+def human_grounding(played_prob: float = 0.36) -> Grounding:
+    """11.Nxf6+ by a player for whom the knight on f6 (and their own on d5) catches the eye."""
+    facts, game = grounding("11.Nxf6+"), analyzed("rapid_594")
+    ply = ply_of(game, "11.Nxf6+")
+    prediction = predict_move(FakeHumanModel(played_prob, f6=4.9, d5=1.7), game.game, game.positions, ply)
+    facts.add_facts({"human_model": human_facts(game, ply, prediction)})
+    return facts
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "About 36% of players at your level would play Nxf6+ here.",
+        "Players at your level are often drawn to the knight on f6.",
+        "Many players at your level go for Nxf6+, because the knight on f6 catches their eye.",
+        "About 36% of players at your level would play Nxf6+, because they see the knight on f6.",
+        "Most of them prefer Nxc7 (44%).",
+        "About 36% of players at your level would play this move, though their most common choice is Nxc7.",
+        "About 36% of players at your level would play here, while most choose Nxc7.",
+        "While 44% of players at your level choose Nxc7, only 36% play this one.",
+        "A game can be drawn even when one side is ahead.",
+    ],
+)
+def test_what_players_of_this_level_do_may_be_said(answer):
+    assert problems(answer, human_grounding()) == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "problem"),
+    [
+        ("About 80% of players at your level would play this.", "80%"),
+        ("Players at your level are drawn to the pawn on d4.", "d4 as something that catches players’ eyes"),
+        ("The bishop on g7 catches their eye.", "g7 as something that catches players’ eyes"),
+        ("Players at your level would play this because they see the rook on e8.", "e8 as something"),
+        ("About 44% of players at your level would play Nxf6+.", "44%"),
+        ("About 36% of players at your opponent's level would play this.", "by the other player"),
+        ("The human model says that 36% would play this.", "human model"),
+        ("You were drawn to the knight on f6.", "You were drawn"),
+        ("The knight on f6 caught your eye.", "caught your eye"),
+    ],
+)
+def test_only_the_squares_and_shares_of_the_human_model_count(answer, problem):
+    assert any(problem in found for found in problems(answer, human_grounding()))
+
+
+def test_the_share_of_players_is_not_a_winning_chance():
+    assert "36%" in problems("Your winning chances are 36%.", human_grounding())
+
+
+def test_nothing_is_known_about_other_players_without_the_human_model():
+    for answer in ("Players at your level often miss this.", "Many are tempted by this capture."):
+        assert problems(answer, grounding("11.Nxf6+"))
+
+
+def test_the_squares_behind_an_unusual_move_explain_nothing():
+    assert problems("Players at your level are drawn to the knight on f6.", human_grounding(played_prob=0.01))
+
+
 def test_other_moves_of_the_game_need_their_number():
     assert problems("Later, 23. Be2 was another error.") == []
     assert problems("Your opponent answered 10... exd4.") == []
@@ -141,6 +201,21 @@ def test_tool_results_extend_what_may_be_said():
     assert problems("Try Qh5 here.", facts) == ["Qh5"]
     facts.add_facts({"moves_san": ["Qh5"], "key_points": ["After Qh5, White's winning chances are 33%."]})
     assert problems("After Qh5, your winning chances are 33%.", facts) == []
+
+
+@pytest.mark.parametrize("name", ["opera", "century", "rapid_594"])
+def test_what_the_human_model_says_always_passes(name):
+    game = analyzed(name)
+    for ply in range(1, game.plies + 1):
+        for chance in (0.36, 0.01):
+            model = FakeHumanModel(chance, **{square: 1.0 for square in ("e4", "d5", "g1", "f7") if game.positions[ply - 1].piece_at(chess.parse_square(square))})
+            if not (prediction := predict_move(model, game.game, game.positions, ply)):
+                continue
+            block = human_facts(game, ply, prediction)
+            for student_is_white in (True, False):
+                facts = Grounding(student_is_white)
+                facts.add_facts({"human_model": block})
+                assert problems(" ".join(student_view(block["in_words"], student_is_white)), facts) == []
 
 
 @pytest.mark.parametrize("name", ["opera", "century", "rapid_594"])

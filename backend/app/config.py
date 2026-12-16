@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "qwen3:4b-instruct"
 
+    maia_enabled: bool = False
+    maia_model: str = "maia3-5m"
+
     @property
     def database_file(self) -> Path:
         return BACKEND_DIR / self.database_path  # an absolute path replaces BACKEND_DIR

@@ -4,6 +4,7 @@ from functools import lru_cache
 
 import chess
 
+from app.analysis.human_model import Prediction
 from app.analysis.review import game_positions
 from app.coach.factsheet import AnalyzedGame
 from app.db import Game
@@ -49,3 +50,17 @@ class FakeEngines:
     async def analyse_position(self, board: chess.Board) -> list[Line]:
         self.asked.append(board.fen())
         return [Line(cp=0, pv=[next(iter(board.legal_moves)).uci()])]
+
+
+class FakeHumanModel:
+    """Expects the first legal capture, or else the first legal move, and points at the squares it is given."""
+
+    def __init__(self, played_prob: float = 0.31, **weights: float):
+        self.played_prob = played_prob
+        self.weights = {chess.parse_square(square): weight for square, weight in weights.items()}
+        self.asked: list[tuple[str, int, int]] = []
+
+    def predict(self, board: chess.Board, move: chess.Move, rating: int, opponent_rating: int) -> Prediction:
+        self.asked.append((board.san(move), rating, opponent_rating))
+        top_move = next(board.generate_legal_captures(), None) or next(iter(board.legal_moves))
+        return Prediction(rating, self.played_prob, top_move, 0.44, self.weights)

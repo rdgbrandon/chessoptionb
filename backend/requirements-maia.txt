@@ -1,0 +1,6 @@
+# For MAIA_ENABLED=true. Install requirements-maia-no-deps.txt as well.
+--extra-index-url https://download.pytorch.org/whl/cpu
+huggingface-hub==2.7.0
+numpy==2.4.6
+torch==2.15.0+cpu; sys_platform != "darwin"
+torch==2.15.0; sys_platform == "darwin"

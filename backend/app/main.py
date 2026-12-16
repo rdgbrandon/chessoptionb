@@ -6,11 +6,13 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Annotated
 
+import chess
 import httpx
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlmodel import Session
 
+from app.analysis.human_model import HumanModel, load_human_model, predict_move
 from app.analysis.openings import book_positions
 from app.analysis.review import game_positions, review_game
 from app.chesscom.client import ChessComClient, ChessComError, user_agent
@@ -23,7 +25,7 @@ from app.coach.tools import ToolBox
 from app.config import Settings, get_settings
 from app.db import Game, create_database, store
 from app.engine.stockfish import EnginePool, EngineUnavailable
-from app.schemas import ChatRequest, GameDetail, GameListItem, PlayerSummary, StudentSide
+from app.schemas import ChatRequest, Features, GameDetail, GameListItem, HumanMove, PlayerSummary, StudentSide
 
 TIME_CLASSES = ("rapid", "blitz", "bullet", "daily")
 
@@ -42,6 +44,10 @@ def get_coach(request: Request) -> Coach:
     return request.app.state.coach
 
 
+def get_human_model(request: Request) -> HumanModel | None:
+    return request.app.state.human_model
+
+
 def get_session(request: Request):
     with Session(request.app.state.database) as session:
         yield session
@@ -50,12 +56,18 @@ def get_session(request: Request):
 Client = Annotated[ChessComClient, Depends(get_client)]
 Engines = Annotated[EnginePool, Depends(get_engines)]
 TheCoach = Annotated[Coach, Depends(get_coach)]
+Humans = Annotated[HumanModel | None, Depends(get_human_model)]
 Database = Annotated[Session, Depends(get_session)]
 
 
 @api.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@api.get("/features")
+async def features(human_model: Humans) -> Features:
+    return Features(human_model=human_model is not None)
 
 
 @api.get("/players/{username}")
@@ -120,6 +132,22 @@ async def analysis_events(pgn: str, engines: EnginePool) -> AsyncIterator[str]:
     # Reading the opening book takes over a second the first time; keep the server responsive.
     await asyncio.to_thread(book_positions)
     yield server_event("review", review_game(positions, lines).model_dump(mode="json"))
+
+
+@api.get("/games/{game_id}/moves/{ply}/human")
+async def human_move(game: ImportedGame, ply: int, human_model: Humans) -> HumanMove:
+    """What players of this level would play instead, and which pieces speak for the played move."""
+    if not human_model:
+        raise HTTPException(404, "The human model is off. Set MAIA_ENABLED=true in .env and restart the app.")
+    positions = game_positions(game.pgn)
+    if not 1 <= ply < len(positions):
+        raise HTTPException(404, "This game has no such move.")
+    prediction = await asyncio.to_thread(predict_move, human_model, game, positions, ply)
+    if not prediction:
+        raise HTTPException(404, "This was the only legal move, so there is nothing to predict.")
+    before = positions[ply - 1]
+    rating = game.white_rating if before.turn == chess.WHITE else game.black_rating
+    return HumanMove.of(prediction, before, rating)
 
 
 @api.post("/games/{game_id}/moves/{ply}/explain")
@@ -192,9 +220,12 @@ async def chesscom_error(_: Request, error: ChessComError) -> JSONResponse:
 
 
 def create_app(
-    settings: Settings, transport: httpx.AsyncBaseTransport | None = None, provider: Provider | None = None
+    settings: Settings,
+    transport: httpx.AsyncBaseTransport | None = None,
+    provider: Provider | None = None,
+    human_model: HumanModel | None = None,
 ) -> FastAPI:
-    """Build the app. Tests pass stand-ins for Chess.com and for the language model."""
+    """Build the app. Tests pass stand-ins for Chess.com, the language model and the human model."""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -207,7 +238,11 @@ def create_app(
         ) as http:
             app.state.chesscom = ChessComClient(http, app.state.database)
             app.state.engines = EnginePool(settings, app.state.database)
-            app.state.coach = Coach(provider or create_provider(settings), app.state.database)
+            # Loading PyTorch takes seconds.
+            app.state.human_model = human_model or await asyncio.to_thread(load_human_model, settings)
+            app.state.coach = Coach(
+                provider or create_provider(settings), app.state.database, app.state.human_model
+            )
             yield
             await app.state.engines.close()
         app.state.database.dispose()

@@ -1,8 +1,10 @@
 import { useMemo, useState, type ReactNode } from 'react'
+import { humanMoveUrl, type HumanMove as Prediction } from '../api'
 import type { AnalysisState } from '../hooks/useAnalysis'
 import { positionOf, useBoardView } from '../hooks/useBoardView'
 import { useCoach } from '../hooks/useCoach'
 import { useGameNavigation } from '../hooks/useGameNavigation'
+import { useJson } from '../hooks/useJson'
 import { CLASSIFICATIONS, hasBetterMove } from '../lib/classification'
 import { parseGame, sideOf, type ParsedGame } from '../lib/pgn'
 import AnalysisSummary from './AnalysisSummary'
@@ -10,6 +12,7 @@ import Board from './Board'
 import CoachChat from './CoachChat'
 import EvalBar from './EvalBar'
 import GameSummary from './GameSummary'
+import HumanMove from './HumanMove'
 import MoveCard from './MoveCard'
 import MoveList from './MoveList'
 import NavigationControls from './NavigationControls'
@@ -24,6 +27,8 @@ interface GameViewerProps {
   header?: ReactNode
   analysis: AnalysisState
   onRetryAnalysis: () => void
+  /** Whether the backend can tell what players of some level would play. */
+  hasHumanModel?: boolean
 }
 
 /** Steps through one game: board, players, move list, controls and the coach. */
@@ -55,10 +60,11 @@ const TABS: [Tab, string][] = [
   ['chat', 'Ask the coach'],
 ]
 
-function Viewer({ gameId, game, username, header, analysis, onRetryAnalysis }: ViewerProps) {
+function Viewer({ gameId, game, username, header, analysis, onRetryAnalysis, hasHumanModel }: ViewerProps) {
   const userSide = sideOf(game, username)
   const [flipped, setFlipped] = useState(false)
   const [tab, setTab] = useState<Tab>('review')
+  const [humanView, setHumanView] = useState(false)
   const navigation = useGameNavigation(game.moves.length)
   const coach = useCoach(gameId, userSide, analysis.status === 'done')
   const board = useBoardView(navigation.ply)
@@ -71,14 +77,23 @@ function Viewer({ gameId, game, username, header, analysis, onRetryAnalysis }: V
   const review = analysis.status === 'done' ? analysis.review : undefined
   const moveReview = review?.moves[navigation.ply - 1]
   const bestMove = currentMove && moveReview && hasBetterMove(moveReview, currentMove.uci) ? moveReview.best.uci : undefined
+  const fenBefore = game.moves[navigation.ply - 2]?.fenAfter ?? game.startFen
+  // A player without a choice tells nothing about other players.
+  const canCompare = hasHumanModel && moveReview !== undefined && moveReview.classification !== 'forced'
+  const showsHumans = canCompare && humanView && !board.view
+  const human = useJson<Prediction>(showsHumans ? humanMoveUrl(gameId, navigation.ply) : null)
+
   const position = board.view
     ? positionOf(board.view)
-    : {
-        fen: currentMove?.fenAfter ?? game.startFen,
-        lastMove: currentMove,
-        classification: moveReview?.classification,
-        bestMove,
-      }
+    : showsHumans
+      ? // The prediction is about the position in which the player had to choose.
+        { fen: fenBefore, playedMove: currentMove?.uci, bestMove, heat: human.data?.heat }
+      : {
+          fen: currentMove?.fenAfter ?? game.startFen,
+          lastMove: currentMove,
+          classification: moveReview?.classification,
+          bestMove,
+        }
 
   /** The next strong move or error of either player, or else simply the next move. */
   function goToNext() {
@@ -158,9 +173,15 @@ function Viewer({ gameId, game, username, header, analysis, onRetryAnalysis }: V
                     <MoveCard
                       move={currentMove}
                       review={moveReview}
-                      fenBefore={game.moves[navigation.ply - 2]?.fenAfter ?? game.startFen}
+                      fenBefore={fenBefore}
                       board={board}
                       explanation={coach.explanations[navigation.ply]}
+                      humans={
+                        showsHumans && (
+                          <HumanMove move={currentMove} review={moveReview} prediction={human.data} error={human.error} />
+                        )
+                      }
+                      onToggleHumans={canCompare ? () => setHumanView(!humanView) : undefined}
                       onExplain={() => coach.explain(navigation.ply)}
                       onAsk={() => setTab('chat')}
                       onNext={navigation.ply < game.moves.length ? goToNext : undefined}

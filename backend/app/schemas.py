@@ -2,8 +2,10 @@
 
 from typing import Literal
 
+import chess
 from pydantic import BaseModel, Field
 
+from app.analysis.human_model import Prediction
 from app.db import Game
 
 Side = Literal["white", "black"]
@@ -32,6 +34,43 @@ class ChatRequest(StudentSide):
 
     turns: list[ChatTurn] = Field(min_length=1, max_length=40)
     ply: int = Field(ge=0)
+
+
+class Features(BaseModel):
+    """What this installation can do beyond the basics."""
+
+    human_model: bool
+
+
+class HumanMove(BaseModel):
+    """What players of the mover's level would play, according to Maia-3."""
+
+    # The mover's rating on Chess.com, and the Lichess blitz rating that Maia-3 was given for it.
+    rating: int
+    rating_used: int
+    played_prob: float
+    top_san: str
+    top_uci: str
+    top_prob: float
+    # The prediction of an unusual move explains nothing, so it comes without squares.
+    is_unusual: bool
+    # How much the piece on each square speaks for the played move, compared with the strongest one (1).
+    heat: dict[str, float]
+    top_squares: list[str]
+
+    @classmethod
+    def of(cls, prediction: Prediction, before: chess.Board, rating: int) -> "HumanMove":
+        return cls(
+            rating=rating,
+            rating_used=prediction.rating_used,
+            played_prob=prediction.played_prob,
+            top_san=before.san(prediction.top_move),
+            top_uci=prediction.top_move.uci(),
+            top_prob=prediction.top_prob,
+            is_unusual=prediction.is_unusual,
+            heat={chess.square_name(square): round(share, 3) for square, share in prediction.heat.items()},
+            top_squares=[chess.square_name(square) for square in prediction.top_squares],
+        )
 
 
 class PlayerSummary(BaseModel):

@@ -32,6 +32,27 @@ export interface GameDetail {
   opening: string | null
 }
 
+/** What this installation can do beyond the basics. */
+export interface Features {
+  human_model: boolean
+}
+
+/** What players of the mover's level would play, according to Maia-3. Shares go from 0 to 1. */
+export interface HumanMove {
+  /** The mover's rating on Chess.com, and the Lichess blitz rating that Maia-3 was given for it. */
+  rating: number
+  rating_used: number
+  played_prob: number
+  top_san: string
+  top_uci: string
+  top_prob: number
+  /** Nothing explains an unusual move, so it comes without squares. */
+  is_unusual: boolean
+  /** How much the piece on each square speaks for the played move, compared with the strongest one (1). */
+  heat: Record<string, number>
+  top_squares: string[]
+}
+
 const BACKEND_DOWN = 'The backend is not responding. Start it with “make dev”, then try again.'
 
 /** GET a JSON resource. Rejects with an Error whose message can be shown to the user. */
@@ -50,6 +71,8 @@ export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T>
 export const playerUrl = (username: string) => `/api/players/${encodeURIComponent(username)}`
 export const playerGamesUrl = (username: string) => `${playerUrl(username)}/games`
 export const gameUrl = (id: string) => `/api/games/${encodeURIComponent(id)}`
+export const humanMoveUrl = (gameId: string, ply: number) => `${gameUrl(gameId)}/moves/${ply}/human`
+export const FEATURES_URL = '/api/features'
 
 export type Classification =
   | 'brilliant'

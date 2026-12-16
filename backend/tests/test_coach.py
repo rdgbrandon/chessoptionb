@@ -12,7 +12,7 @@ from app.coach.providers.base import Message, Original, Provider, ProviderError,
 from app.coach.tools import ToolBox
 from app.db import LLMCall, create_database
 from app.schemas import ChatTurn
-from tests.analyzed import FakeEngines, analyzed, ply_of
+from tests.analyzed import FakeEngines, FakeHumanModel, analyzed, ply_of
 
 TRUE = "Your bishop on f4 was in danger. "
 ALSO_TRUE = "Instead, dxe5 was better."
@@ -54,17 +54,17 @@ def collect(events) -> list[Event]:
     return asyncio.run(run())
 
 
-def explain(model, database, move="10.Nd5", engines=None) -> list[Event]:
+def explain(model, database, move="10.Nd5", engines=None, human_model=None) -> list[Event]:
     game = analyzed("rapid_594")
     toolbox = ToolBox(game, engines or FakeEngines(), True)
-    return collect(Coach(model, database).explain(game, ply_of(game, move), toolbox, True))
+    return collect(Coach(model, database, human_model).explain(game, ply_of(game, move), toolbox, True))
 
 
-def ask(model, database, question, *earlier, engines=None, move="10.Nd5") -> list[Event]:
+def ask(model, database, question, *earlier, engines=None, move="10.Nd5", human_model=None) -> list[Event]:
     game = analyzed("rapid_594")
     toolbox = ToolBox(game, engines or FakeEngines(), True)
     turns = [*earlier, ChatTurn(role="user", content=question)]
-    return collect(Coach(model, database).chat(game, ply_of(game, move), turns, toolbox, True))
+    return collect(Coach(model, database, human_model).chat(game, ply_of(game, move), turns, toolbox, True))
 
 
 def shown(events: list[Event]) -> str:
@@ -145,6 +145,50 @@ def test_the_prompt_speaks_about_the_student_and_carries_no_raw_pgn(database):
     assert "Your bishop on f4 was already in danger" in question.content
     assert "I played Nd5" in question.content
     assert "White's" not in question.content and "1. e4" not in question.content
+
+
+EYE_CATCHER = "Your opponent's knight on f6 catches the eye of many players."
+
+
+def test_the_human_model_adds_what_players_of_this_level_do(database):
+    model = ScriptedModel([EYE_CATCHER])
+    events = explain(model, database, move="11.Nxf6+", human_model=FakeHumanModel(0.36, f6=4.9, d5=1.7))
+
+    question = model.requests[0][-1].content
+    assert "About 36% of players at your level would play Nxf6+ here." in question
+    assert 'how common this move is among players of that level' in question
+    assert "rating_used" not in question and "top_squares" not in question
+    assert shown(events) == EYE_CATCHER
+    assert logged(database)[0].prompt_version == "EXPLAIN_MOVE_V2"
+
+
+def test_the_coach_is_asked_for_a_reason_only_if_there_is_one(database):
+    for chance, expected in ((0.36, True), (0.01, False)):
+        model = ScriptedModel([TRUE], [TRUE])
+        explain(model, database, move="11.Nxf6+", human_model=FakeHumanModel(chance, f6=4.9))
+        assert ("what catches their eye most" in model.requests[0][-1].content) is expected
+
+
+def test_without_the_human_model_the_prompt_is_the_old_one_and_the_claim_is_rejected(database):
+    true = "You take your opponent's knight on f6."
+    model = ScriptedModel([f"{true} {EYE_CATCHER}"], [true])
+
+    assert shown(explain(model, database, move="11.Nxf6+")) == true
+    assert "human_model" not in model.requests[0][-1].content
+    assert logged(database)[0].prompt_version == "EXPLAIN_MOVE_V1"
+
+
+def test_explanations_with_and_without_the_human_model_are_kept_apart(database):
+    explain(ScriptedModel([TRUE]), database)
+    assert shown(explain(ScriptedModel([ALSO_TRUE]), database, human_model=FakeHumanModel())) == ALSO_TRUE
+
+
+def test_chat_can_tell_what_other_players_do(database):
+    model = ScriptedModel(["About 31% of players at your level would play it."])
+    events = ask(model, database, "Do others play this too?", human_model=FakeHumanModel())
+
+    assert shown(events) == "About 31% of players at your level would play it."
+    assert "About 31% of players at your level would play Nd5 here." in model.requests[0][0].content
 
 
 def test_an_ordinary_move_comes_without_half_a_comparison(database):
