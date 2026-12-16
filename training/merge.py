@@ -18,7 +18,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 # The chat template of Qwen3 in Ollama's language. Ollama's own version for this model adds two line breaks after the
 # system prompt, which the model has not seen in the training.
-MODELFILE = '''FROM ./merged
+MODELFILE = '''FROM ./model-q4_K_M.gguf
 TEMPLATE """{{- if or .System .Tools }}<|im_start|>system
 {{ if .System }}{{ .System }}{{ if .Tools }}
 
