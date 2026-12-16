@@ -6,12 +6,14 @@ and find the 3.11+ interpreter the backend needs.
 """
 
 import hashlib
+import json
 import os
 import shutil
 import signal
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,6 +22,18 @@ FRONTEND = ROOT / "frontend"
 VENV = BACKEND / ".venv"
 WINDOWS = os.name == "nt"
 VENV_PYTHON = VENV / ("Scripts/python.exe" if WINDOWS else "bin/python")
+
+# Where installers put Stockfish. A terminal that was open during the installation may not know the place yet.
+STOCKFISH_PLACES = [
+    "stockfish",
+    "/usr/games/stockfish",
+    "/usr/local/bin/stockfish",
+    "/opt/homebrew/bin/stockfish",
+    os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Links", "stockfish.exe"),
+]
+STOCKFISH_INSTALL = {"win32": "winget install Stockfish.Stockfish", "darwin": "brew install stockfish"}.get(
+    sys.platform, "sudo apt install stockfish"
+)
 
 
 def find_python():
@@ -45,14 +59,66 @@ def install_if_changed(stamp, sources, install):
     stamp.write_text(digest)
 
 
-def maia_enabled(env_file):
-    """Whether MAIA_ENABLED is set, in the environment or in .env."""
-    value = os.environ.get("MAIA_ENABLED")
+def setting(name, env_file):
+    """The value of a setting, from the environment or from .env."""
+    value = os.environ.get(name)
     if value is None:
         lines = env_file.read_text(encoding="utf-8").splitlines()
-        values = [line.split("=", 1)[1] for line in lines if line.startswith("MAIA_ENABLED=")]
+        values = [line.split("=", 1)[1] for line in lines if line.startswith(name + "=")]
         value = values[-1] if values else ""
-    return value.split("#")[0].strip().lower() in ("true", "1", "yes", "on")
+    return value.split(" #")[0].strip().strip("'\"")
+
+
+def maia_enabled(env_file):
+    return setting("MAIA_ENABLED", env_file).lower() in ("true", "1", "yes", "on")
+
+
+def find_stockfish(env_file):
+    """The Stockfish from .env, or else one that is installed on this computer."""
+    configured = setting("STOCKFISH_PATH", env_file)
+    # The backend runs in its own folder, so a relative path starts there.
+    if configured and (shutil.which(configured) or (BACKEND / configured).is_file()):
+        return configured
+    return next(filter(None, map(shutil.which, STOCKFISH_PLACES)), None)
+
+
+def prepare_model(env_file):
+    """Download the coach's language model if Ollama does not have it yet. The rest of the app works without it."""
+    if setting("LLM_PROVIDER", env_file) not in ("", "ollama"):
+        return
+    url = (setting("OLLAMA_URL", env_file) or "http://localhost:11434").rstrip("/")
+    model = setting("OLLAMA_MODEL", env_file) or "qwen3:4b-instruct"
+    try:
+        with urllib.request.urlopen(url + "/api/tags", timeout=10) as response:
+            installed = {entry["name"] for entry in json.load(response)["models"]}
+    except (OSError, ValueError, KeyError):
+        print(
+            f"\nThe coach needs Ollama, and it does not answer at {url}.\n"
+            "Install it from https://ollama.com/download or start it, then run this again.\n"
+            "Until then, everything except the coach works.",
+            flush=True,
+        )
+        return
+    if model in installed or model + ":latest" in installed:
+        return
+
+    print(f"Downloading the coach's language model {model}. This happens once and can take a while.", flush=True)
+    request = urllib.request.Request(url + "/api/pull", json.dumps({"model": model}).encode(), method="POST")
+    shown = -1
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            for line in response:
+                progress = json.loads(line)
+                if "error" in progress:
+                    raise ValueError(progress["error"])
+                # The model itself is the only large file.
+                if progress.get("total", 0) > 100_000_000:
+                    percent = 100 * progress.get("completed", 0) // progress["total"]
+                    if percent >= shown + 5:
+                        shown = percent
+                        print(f"  {percent}% of {progress['total'] / 1e9:.1f} GB", flush=True)
+    except (OSError, ValueError) as error:
+        print(f"The download failed ({error}). Run this again to continue it; the rest of the app works.", flush=True)
 
 
 def setup():
@@ -104,9 +170,11 @@ def setup():
     )
 
 
-def start(command, cwd):
+def start(command, cwd, environment=None):
     # A separate process group on POSIX lets stop() end reloader children too.
-    return subprocess.Popen(command, cwd=str(cwd), start_new_session=not WINDOWS)
+    return subprocess.Popen(
+        command, cwd=str(cwd), env={**os.environ, **(environment or {})}, start_new_session=not WINDOWS
+    )
 
 
 def stop(process):
@@ -124,6 +192,15 @@ def stop(process):
 
 def dev():
     setup()
+    env_file = ROOT / ".env"
+    stockfish = find_stockfish(env_file)
+    if not stockfish:
+        print(
+            f"\nStockfish was not found, so games cannot be analyzed yet. Install it with: {STOCKFISH_INSTALL}\n"
+            "Then run this again. If it is in an unusual place, set STOCKFISH_PATH in .env.",
+            flush=True,
+        )
+    prepare_model(env_file)
     # watchfiles restarts the server on changes. uvicorn's own --reload sends its
     # worker a console Ctrl+C, which can hang on Windows and leave old code running.
     # The relative path keeps spaces in the project's location out of the command.
@@ -132,7 +209,7 @@ def dev():
     vite = FRONTEND / "node_modules" / "vite" / "bin" / "vite.js"
     processes = [
         start([str(VENV_PYTHON), "-m", "watchfiles", "--filter", "python",
-               "--target-type", "command", server, "app"], BACKEND),
+               "--target-type", "command", server, "app"], BACKEND, {"STOCKFISH_PATH": stockfish} if stockfish else None),
         start([shutil.which("node"), str(vite)], FRONTEND),
     ]
     print("\nApp: http://localhost:5173   API: http://localhost:8000/docs   Ctrl+C stops both\n", flush=True)

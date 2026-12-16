@@ -89,7 +89,7 @@ def time_out(request):
     [
         (refuse, "Ollama is not running at http://ollama:11434"),
         (time_out, "took too long"),
-        (Server(404, '{"error": "model not found"}'), "Run “ollama pull qwen”"),
+        (Server(404, '{"error": "model not found"}'), "run “ollama pull qwen”"),
         (Server(500, '{"error": "out of memory"}'), "out of memory"),
         (Server(200, lines({"error": "the runner crashed"})), "the runner crashed"),
     ],

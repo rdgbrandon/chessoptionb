@@ -90,7 +90,8 @@ class OllamaProvider(Provider):
     def _failure(self, status: int, body: str) -> ProviderError:
         if status == 404:
             return ProviderError(
-                f"The model “{self.model}” is not downloaded yet. Run “ollama pull {self.model}”, then try again."
+                f"The model “{self.model}” is not downloaded yet. If you have just started the app for the first time, "
+                f"wait until the download is finished. Otherwise, run “ollama pull {self.model}”, then try again."
             )
         try:
             body = json.loads(body)["error"]

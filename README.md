@@ -16,54 +16,67 @@ The coach runs on a local model by default, so it needs no account and no API ke
 
 ## Run it
 
-With Docker:
+Everything runs on your own computer, including the coach's language model. You need no account and no API key.
+
+### With Docker (easiest)
+
+Install [Docker](https://www.docker.com/products/docker-desktop/) and start it. You need about 15 GB of free disk space. Then:
 
 ```
+git clone https://github.com/rdgbrandon/chessoptionb.git
+cd chessoptionb
 docker compose up --build
 ```
 
-Without Docker, you need Python 3.11+, Node.js 22.12+ and [Stockfish](https://stockfishchess.org/download/) 16 or newer:
+Open http://localhost:5173. If you have no Chess.com account at hand, use **Try it with erik** on the start page.
 
-```
-make dev
-```
+The first start downloads the language model (2.5 GB). Reviews already work in the meantime, and the coach follows when the terminal says "The coach is ready." If a download breaks off, run the last command again.
 
-If you have no `make` (most Windows machines), run the same thing directly:
+By default, the model runs on the processor. These variants are faster:
+
+| Your computer | Command |
+|---|---|
+| NVIDIA graphics card | `docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build` |
+| Mac, or Ollama is already installed | `docker compose -f docker-compose.yml -f docker-compose.own-ollama.yml up --build` |
+
+The second one uses the [Ollama](https://ollama.com/download) on your computer, so download the model there first: `ollama pull qwen3:4b-instruct`. On Linux, Ollama must also accept connections from containers: start it with `OLLAMA_HOST=0.0.0.0`.
+
+### Without Docker
+
+Install these four programs:
+
+- Python 3.11 or newer
+- Node.js 22.12 or newer
+- [Ollama](https://ollama.com/download)
+- [Stockfish](https://stockfishchess.org/download/) 16 or newer: `winget install Stockfish.Stockfish` on Windows, `brew install stockfish` on a Mac, `sudo apt install stockfish` on Ubuntu or Debian
+
+Then run this in the project's folder:
 
 ```
 python scripts/run.py dev
 ```
 
-Then open http://localhost:5173. If you have no Chess.com account at hand, use **Try it with erik** on the start page. The first run installs dependencies and creates `.env` from `.env.example`. Then edit `.env`:
+On a Mac or Linux, the command may be `python3`. `make dev` does the same. The first start installs the dependencies, finds Stockfish and downloads the language model. Then open http://localhost:5173.
 
-- `STOCKFISH_PATH`: the full path of your Stockfish program. Docker ignores this and uses its own copy.
+### Settings
+
+The app works without any changes. To adjust something, edit `.env` and start the app again. `make dev` creates the file; with Docker, copy `.env.example` to `.env` yourself.
+
 - `CHESSCOM_USER_AGENT`: your own contact address, which Chess.com asks API clients to provide.
+- `STOCKFISH_PATH`: only if Stockfish is in an unusual place. Docker uses its own copy.
 - `PROFILE_GAMES`: how many of the latest games the profile covers (50 unless you change it).
 - `HISTORY_GAMES`: how many games the coach learns from in the background (500 unless you change it, 0 turns it off).
 
-Restart the app after changing `.env`.
-
 ### The coach's language model
 
-Everything except the coach works without a language model. For the coach, install [Ollama](https://ollama.com/download) and download a model:
+Everything except the coach works without a language model. To use a different one, set `OLLAMA_MODEL`; the next start downloads it.
 
-```
-ollama pull qwen3:4b-instruct
-```
-
-| Model (`OLLAMA_MODEL`) | Download | Graphics memory | Time per answer* |
+| Model (`OLLAMA_MODEL`) | Download | Memory | Time per explanation with a graphics card* |
 |---|---|---|---|
-| `qwen3:4b-instruct` (default) | 2.5 GB | about 4 GB | 1 s |
-| `qwen3.5:9b-q4_K_M` (writes better) | 6.6 GB | 8 GB | 2 s |
+| `qwen3:4b-instruct` (default) | 2.5 GB | about 4 GB | 1 to 2 s |
+| `qwen3.5:9b-q4_K_M` (writes better) | 6.6 GB | 8 GB | 3 to 4 s |
 
-\* Average on an RTX 4060 Ti with 8 GB. A long explanation takes about twice as long. Without a graphics card, expect much longer waits.
-
-Docker uses the Ollama on your computer too. On Linux, Ollama must accept connections from containers: start it with `OLLAMA_HOST=0.0.0.0`. If you would rather not install Ollama, run it as a container; it uses the processor unless you give it access to a graphics card:
-
-```
-docker compose --profile ollama up --build
-docker compose exec ollama ollama pull qwen3:4b-instruct
-```
+\* Measured on an RTX 4060 Ti with 8 GB. On the processor alone, the default model took 14 s on a fast desktop computer with 24 threads; expect longer on a laptop.
 
 This project also contains a [trained version](#the-fine-tuned-model) of the small model, which you can build yourself.
 

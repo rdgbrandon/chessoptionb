@@ -1,0 +1,16 @@
+# Uses the Ollama that is installed on this computer instead of a container. Best on a Mac, where containers
+# cannot use the graphics chip:
+# docker compose -f docker-compose.yml -f docker-compose.own-ollama.yml up --build
+
+services:
+  backend:
+    environment:
+      OLLAMA_URL: http://host.docker.internal:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # A profile that nobody starts switches both containers off.
+  ollama:
+    profiles: ["unused"]
+  model:
+    profiles: ["unused"]
