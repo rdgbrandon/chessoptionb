@@ -41,19 +41,15 @@ That's all. If you have no Chess.com account at hand, use **Try it with erik** o
 
 ### Without Docker
 
-Install these three programs:
-
-- Python 3.11 or newer
-- Node.js 22.12 or newer
-- [Stockfish](https://stockfishchess.org/download/) 16 or newer: `winget install Stockfish.Stockfish` on Windows, `brew install stockfish` on a Mac, `sudo apt install stockfish` on Ubuntu or Debian
-
-Then run one command in the project's folder:
+You only need Python, any version from 3.8 on, to start the script. Macs and Linux have it; on Windows, get it from [python.org](https://www.python.org/downloads/). Run one command in the project's folder:
 
 ```
 python scripts/run.py
 ```
 
 On a Mac or Linux, the command may be `python3`. `make dev` does the same. It installs the dependencies, starts the app, and opens the page that asks for the key.
+
+The app also needs Python 3.11 or newer for the backend, Node.js 22.12 or newer for the frontend, and [Stockfish](https://stockfishchess.org/download/) 16 or newer. The script uses the ones that are installed. It downloads any that are missing or too old into the folder `.tools`, once, from their official sources (nodejs.org, the Stockfish and uv releases on GitHub). To remove them, delete that folder.
 
 ### About the API key
 

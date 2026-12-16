@@ -79,6 +79,78 @@ def test_an_installed_stockfish_replaces_a_wrong_path(env_file, tmp_path, monkey
     assert run.find_stockfish(env_file) is None
 
 
+@pytest.fixture
+def tools(tmp_path, monkeypatch):
+    """.tools in a temporary folder, with no network: a download only records what it was asked for."""
+    folder = tmp_path / ".tools"
+    monkeypatch.setattr(run, "TOOLS", folder)
+    monkeypatch.setattr(run, "LOCAL_NODE", folder / "node")
+    monkeypatch.setattr(run.platform, "machine", lambda: "AMD64")
+    asked = []
+
+    def download(url, what):
+        asked.append(url)
+        unpacked = folder / "unpacking"
+        name = url.rsplit("/", 1)[1].rsplit(".zip", 1)[0].rsplit(".tar.gz", 1)[0]
+        (unpacked / name).mkdir(parents=True)
+        return unpacked
+
+    def releases(url, path):
+        folder.mkdir(exist_ok=True)
+        path.write_text(json.dumps([{"version": "v26.1.0", "lts": "Lithium"}, {"version": "v25.0.0", "lts": False}]))
+
+    monkeypatch.setattr(run, "download", download)
+    monkeypatch.setattr(run, "save", releases)
+    return asked
+
+
+def installed_node(monkeypatch, version):
+    monkeypatch.setattr(run.shutil, "which", lambda name: "/usr/bin/node" if name == "node" else None)
+    monkeypatch.setattr(run, "node_version", lambda node: version if node == "/usr/bin/node" else None)
+
+
+def test_a_new_enough_node_is_used_as_it_is(tools, monkeypatch):
+    installed_node(monkeypatch, (22, 12))
+    assert run.find_node() == "/usr/bin/node"
+    assert tools == []
+
+
+def test_an_old_node_is_replaced_by_the_latest_lts_release(tools, monkeypatch):
+    installed_node(monkeypatch, (20, 17))
+    monkeypatch.setattr(run, "WINDOWS", False)
+    monkeypatch.setattr(run.sys, "platform", "linux")
+    assert run.find_node() == str(run.LOCAL_NODE / "bin/node")
+    assert tools == ["https://nodejs.org/dist/v26.1.0/node-v26.1.0-linux-x64.tar.gz"]
+    assert run.LOCAL_NODE.is_dir() and not (run.TOOLS / "unpacking").exists()
+
+
+def test_another_node_installs_the_packages_again(tmp_path):
+    source, stamp, installs = tmp_path / "package-lock.json", tmp_path / ".deps-stamp", []
+    source.write_text("{}")
+    for version in ["node 20.17", "node 20.17", "node 22.12"]:
+        run.install_if_changed(stamp, [source], lambda: installs.append(version), also=version)
+    assert installs == ["node 20.17", "node 22.12"]
+
+
+def test_stockfish_is_downloaded_for_this_computer(tmp_path, monkeypatch):
+    asked = []
+
+    def offline(url, what):
+        asked.append(url)
+        raise OSError("offline")
+
+    monkeypatch.setattr(run, "download", offline)
+    monkeypatch.setattr(run, "LOCAL_STOCKFISH", tmp_path / "stockfish" / "stockfish")
+    monkeypatch.setattr(run.platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(run, "WINDOWS", False)
+    monkeypatch.setattr(run.sys, "platform", "linux")
+    assert run.download_stockfish() is None
+    assert asked == [
+        f"https://github.com/official-stockfish/Stockfish/releases/download/{run.STOCKFISH_RELEASE}/"
+        "stockfish-linux-arm64-universal.tar.gz"
+    ]
+
+
 def test_a_missing_model_is_downloaded(env_file, ollama, capsys):
     env_file.write_text(ollama.settings + "OLLAMA_MODEL=large:9b\n")
     run.prepare_model(env_file)
