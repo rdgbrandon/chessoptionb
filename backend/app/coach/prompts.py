@@ -101,6 +101,16 @@ Then write exactly 3 takeaways, each on its own line starting with "- ". Each ta
 drawn from "patterns", "key_moments" or a number in the facts. A takeaway names no moves and no squares, so that it \
 makes sense to someone who has not seen this game. Mention time trouble only if the facts show errors made in it."""
 
+STUDY_PLAN_V1 = """\
+Write my training plan for the next week in under 200 words.
+First one or two sentences: how my last games went, from "overall", and what I do well, from "strength".
+Then one item for each of the "focus_areas", in the same order, each on its own line starting with "- ". An item says \
+what to work on and the number from its "statistics" that shows why; then what to do in every game, from "during_games"; \
+then what to practice this week, from "at_home", with how many minutes and on how many days.
+Last, on its own line, one short sentence that encourages me. Do not say that I am improving.
+Keep every number from the statistics together with what it counts, and calculate nothing from them. Name no moves and \
+no squares."""
+
 # V2 is the same without HUMAN_MODEL_IN_CHAT_V1, for moves without a "human_model".
 COACH_CHAT_V3 = """\
 The student is looking at the position after "current_move" and asks you questions about the game. Answer the last \
@@ -160,6 +170,10 @@ def game_summary(sheet: dict, student_is_white: bool) -> str:
     example = moments[0]["move"] if moments else "12. Nf3"
     facts = student_view(sheet, student_is_white, HIDDEN_FROM_MODEL)
     return _with_facts(facts, GAME_SUMMARY_V1.format(example=example))
+
+
+def study_plan(sheet: dict) -> str:
+    return _with_facts(sheet, STUDY_PLAN_V1)
 
 
 def chat_context(facts: dict, student_is_white: bool) -> str:

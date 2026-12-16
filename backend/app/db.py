@@ -44,9 +44,20 @@ class EngineResult(SQLModel, table=True):
     lines: str
 
 
-class CoachNote(SQLModel, table=True):
-    """A finished explanation or summary (ply 0), so that the same question is not asked twice."""
+class GameRecord(SQLModel, table=True):
+    """The moves of one player in one game, as judged by the rules: the raw material for the profile."""
 
+    game_id: str = Field(primary_key=True)
+    side: str = Field(primary_key=True)
+    # Changes with the rules, so that records of older rules are not used any more.
+    version: int = Field(primary_key=True)
+    moves: str
+
+
+class CoachNote(SQLModel, table=True):
+    """A finished explanation, summary (ply 0) or study plan, so that the same question is not asked twice."""
+
+    # The game, or for a study plan the statistics it is based on.
     game_id: str = Field(primary_key=True)
     ply: int = Field(primary_key=True)
     # The student's side: the coach addresses them.

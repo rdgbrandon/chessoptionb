@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 
 import chess
 
+from app.coach.citations import claimed_progress, wrong_numbers
+
 SAN = re.compile(
     r"(?<![A-Za-z0-9])"
     r"(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|(?:[a-h]x)?[a-h][1-8](?:=[QRBN])?|[O0]-[O0](?:-[O0])?)[+#]?"
@@ -48,12 +50,12 @@ DESCRIBED = re.compile(
 # Words that name a tactic or grade a move, and what a motif or fact must contain to allow them.
 TACTICS = [
     (re.compile(r"\bfork", re.IGNORECASE), ("_forks_", "a fork")),
-    (re.compile(r"\bpin(?:s|ned|ning)?\b", re.IGNORECASE), ("_pinned_", "is pinned")),
+    (re.compile(r"\bpin(?:s|ned|ning)?\b", re.IGNORECASE), ("_pinned_", "is pinned", "be pinned")),
     (re.compile(r"\btrapp?(?:s|ed|ing)?\b", re.IGNORECASE), ("_trapped",)),
     (re.compile(r"\bback[- ]rank", re.IGNORECASE), ("_back_rank_", "back rank")),
     (
         re.compile(r"\bhanging\b|\bundefended\b|\bunprotected\b", re.IGNORECASE),
-        ("_hanging", "in danger", "can be taken", "can take it"),
+        ("_hanging", "in danger", "can be taken", "can take it", "a piece hanging"),
     ),
     (re.compile(r"\bskewer|\bdiscovered (?:attack|check)|\bdouble check", re.IGNORECASE), ()),
     (
@@ -63,7 +65,7 @@ TACTICS = [
         ),
         ("giving check", "in check", "out of check", "_in_check_"),
     ),
-    (re.compile(r"\bblunder", re.IGNORECASE), ("Blunder",)),
+    (re.compile(r"\bblunder", re.IGNORECASE), ("Blunder", "blunders per game")),
     (re.compile(r"\bbrilliant", re.IGNORECASE), ("Brilliant",)),
     (re.compile(r"\b(?:check)?mat(?:e|es|ed|ing)\b(?!rial)", re.IGNORECASE), ("_mates_in_", "checkmate", "mate_in")),
 ]
@@ -144,6 +146,8 @@ SIDE_KEYS = ("side", "side_to_move")
 CHANCE_KEYS = {"win_pct", "win_pct_before", "win_pct_after"}
 # Each holds a dictionary of numbers, such as {"opening": 91.2, "endgame": 88.0}.
 ACCURACY_KEYS = {"approximate_accuracy", "student_accuracy_by_phase"}
+# In the facts for a study plan.
+STATISTIC_KEYS = {"overall", "strength", "statistics"}
 
 
 def normalize(san: str) -> str:
@@ -174,6 +178,8 @@ class Grounding:
     human_sides: set[str] = field(default_factory=set)
     # The numbers that belong to each key moment of the game, by its move.
     moments: dict[str, set[int]] = field(default_factory=dict)
+    # Finished sentences with the numbers of a player's profile. If there are any, every number has to come from them.
+    statistics: list[str] = field(default_factory=list)
     text: str = ""
 
     def add_facts(self, facts: object, key: str = "", side: str = "") -> None:
@@ -198,6 +204,8 @@ class Grounding:
         elif isinstance(facts, str) and key in FEN_KEYS:
             self._add_position(facts)
         elif isinstance(facts, str):
+            if key in STATISTIC_KEYS:
+                self.statistics.append(facts)
             if key in MOVE_KEYS:
                 self.add_moves([facts])
             elif key in UCI_KEYS:
@@ -297,8 +305,13 @@ def check(text: str, grounding: Grounding, earlier: str = "") -> Check:
         owner, piece, square = match[1], match[2].lower(), match[3].lower()
         if not any((color, piece, square) in grounding.pieces for color in _owners(owner, grounding)):
             found.unverified_claims.append(match[0])
-    for number in _wrong_numbers(text, grounding, earlier):
-        found.unverified_claims.append(f"{number}%")
+    if grounding.statistics:
+        found.unverified_claims += claimed_progress(text, grounding.statistics)
+        for sentence in sentences(text):
+            found.unverified_claims += wrong_numbers(sentence, grounding.statistics, earlier)
+            earlier += sentence
+    else:
+        found.unverified_claims += (f"{number}%" for number in _wrong_numbers(text, grounding, earlier))
     for match in SPELLED_OUT.finditer(text):
         found.unverified_claims.append(f"“{match[0]}” instead of digits")
     for match in LEAKS.finditer(text):

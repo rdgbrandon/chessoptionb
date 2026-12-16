@@ -88,11 +88,19 @@ class EnginePool:
             store(session, EngineResult(fen=fen, depth=depth, multipv=multipv, lines=LINES.dump_json(lines).decode()))
         return lines
 
-    async def analyse_game(self, positions: Sequence[chess.Board]) -> AsyncIterator[tuple[int, list[Line]]]:
-        """Analyze all positions and yield (index, lines) as each one finishes."""
+    async def analyse_game(
+        self, positions: Sequence[chess.Board], in_background: bool = False
+    ) -> AsyncIterator[tuple[int, list[Line]]]:
+        """Analyze all positions and yield (index, lines) as each one finishes.
+
+        Work `in_background` never queues more positions than there are engines, so somebody who opens a game in
+        the meantime does not have to wait for it.
+        """
+        queue = asyncio.Semaphore(self._settings.engine_pool_size if in_background else len(positions))
 
         async def analyse(index: int) -> tuple[int, list[Line]]:
-            return index, await self.analyse_position(positions[index])
+            async with queue:
+                return index, await self.analyse_position(positions[index])
 
         tasks = [asyncio.create_task(analyse(index)) for index in range(len(positions))]
         try:

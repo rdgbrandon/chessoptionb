@@ -61,6 +61,12 @@ function PlayerHeader({ username }: { username: string }) {
           ))}
         </p>
       </div>
+      <Link
+        to={`/players/${encodeURIComponent(username)}/profile`}
+        className="ml-auto rounded-md bg-accent px-4 py-2 font-bold text-white hover:bg-accent-hover"
+      >
+        Profile and study plan
+      </Link>
     </header>
   )
 }

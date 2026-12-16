@@ -3,25 +3,33 @@ import type { CoachAnswer as Answer } from '../hooks/useCoach'
 interface CoachAnswerProps {
   answer: Answer
   onRetry?: () => void
+  /** Number the list: its order matters. */
+  isOrdered?: boolean
 }
 
 /** What the coach has said so far, and whether more is coming. Lines that start with "- " become a list. */
-export default function CoachAnswer({ answer, onRetry }: CoachAnswerProps) {
+export default function CoachAnswer({ answer, onRetry, isOrdered }: CoachAnswerProps) {
   const lines = answer.text.split('\n').filter((line) => line.trim())
-  const paragraphs = lines.filter((line) => !isListItem(line))
   const items = lines.filter(isListItem)
+  const listStart = items.length ? lines.findIndex(isListItem) : lines.length
+  const before = lines.slice(0, listStart)
+  const after = lines.slice(listStart).filter((line) => !isListItem(line))
+  const List = isOrdered ? 'ol' : 'ul'
   return (
     <div className="space-y-2" aria-live="polite" aria-busy={answer.status === 'running'}>
-      {paragraphs.map((line, index) => (
+      {before.map((line, index) => (
         <p key={index}>{line}</p>
       ))}
       {items.length > 0 && (
-        <ul className="list-disc space-y-1 pl-5 marker:text-accent">
+        <List className={`space-y-1 pl-5 marker:text-accent ${isOrdered ? 'list-decimal' : 'list-disc'}`}>
           {items.map((line, index) => (
             <li key={index}>{line.trim().slice(2)}</li>
           ))}
-        </ul>
+        </List>
       )}
+      {after.map((line, index) => (
+        <p key={index}>{line}</p>
+      ))}
       {answer.status === 'running' && (
         <p role="status" className="flex items-center gap-2 text-sm text-ink-faint">
           <span

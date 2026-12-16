@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { formatEvaluation, formatResult, formatTimeControl } from './format'
+import { formatChange, formatEvaluation, formatResult, formatTimeControl } from './format'
 
 it.each([
   ['600', '10 min'],
@@ -30,4 +30,12 @@ it.each([
   [{ cp: null, mate: 0 }, '#'],
 ])('formats the evaluation %j as %s', (evaluation, text) => {
   expect(formatEvaluation(evaluation)).toBe(text)
+})
+
+it.each([
+  [25, '+25'],
+  [-8, '−8'],
+  [0, '±0'],
+])('formats a change of %i as %s', (change, text) => {
+  expect(formatChange(change)).toBe(text)
 })

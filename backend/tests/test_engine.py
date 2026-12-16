@@ -106,3 +106,28 @@ def test_real_engine(tmp_path):
         database.dispose()
 
     asyncio.run(scenario())
+
+
+def test_background_work_leaves_room_for_reviews(tmp_path):
+    """It asks for as many positions at a time as there are engines, not for the whole game."""
+
+    class CountingPool(EnginePool):
+        busy = most = 0
+
+        async def analyse_position(self, board):
+            self.busy += 1
+            self.most = max(self.most, self.busy)
+            await asyncio.sleep(0)
+            self.busy -= 1
+            return [Line(cp=0)]
+
+    async def most_at_once(in_background: bool) -> int:
+        pool = CountingPool(Settings(_env_file=None, engine_pool_size=2), database)
+        positions = game_positions(GAMES["opera"]["pgn"])
+        assert len([index async for index, _ in pool.analyse_game(positions, in_background)]) == len(positions)
+        return pool.most
+
+    database = create_database(tmp_path / "engine.db")
+    assert asyncio.run(most_at_once(in_background=True)) == 2
+    assert asyncio.run(most_at_once(in_background=False)) == 34
+    database.dispose()

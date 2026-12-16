@@ -38,6 +38,11 @@ export function formatDate(epochSeconds: number): string {
   return new Date(epochSeconds * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
+/** 25 -> "+25", -8 -> "−8" with a real minus sign. */
+export function formatChange(change: number): string {
+  return change === 0 ? '±0' : `${change > 0 ? '+' : '−'}${Math.abs(change)}`
+}
+
 export function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }

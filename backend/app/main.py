@@ -14,6 +14,7 @@ from sqlmodel import Session
 
 from app.analysis.human_model import HumanModel, load_human_model, predict_move
 from app.analysis.openings import book_positions
+from app.analysis.profile import Profile
 from app.analysis.review import game_positions, review_game
 from app.chesscom.client import ChessComClient, ChessComError, user_agent
 from app.chesscom.games import recent_games
@@ -25,6 +26,7 @@ from app.coach.tools import ToolBox
 from app.config import Settings, get_settings
 from app.db import Game, create_database, store
 from app.engine.stockfish import EnginePool, EngineUnavailable
+from app.profiles import Profiles
 from app.schemas import ChatRequest, Features, GameDetail, GameListItem, HumanMove, PlayerSummary, StudentSide
 
 TIME_CLASSES = ("rapid", "blitz", "bullet", "daily")
@@ -44,6 +46,10 @@ def get_coach(request: Request) -> Coach:
     return request.app.state.coach
 
 
+def get_profiles(request: Request) -> Profiles:
+    return request.app.state.profiles
+
+
 def get_human_model(request: Request) -> HumanModel | None:
     return request.app.state.human_model
 
@@ -56,6 +62,7 @@ def get_session(request: Request):
 Client = Annotated[ChessComClient, Depends(get_client)]
 Engines = Annotated[EnginePool, Depends(get_engines)]
 TheCoach = Annotated[Coach, Depends(get_coach)]
+PlayerProfiles = Annotated[Profiles, Depends(get_profiles)]
 Humans = Annotated[HumanModel | None, Depends(get_human_model)]
 Database = Annotated[Session, Depends(get_session)]
 
@@ -90,6 +97,40 @@ async def player_games(
     items = [GameListItem.for_player(game, username) for game in games]
     store(session, *games)
     return items
+
+
+@api.post("/players/{username}/profile")
+async def player_profile(username: str, profiles: PlayerProfiles) -> StreamingResponse:
+    """Server-sent events: `progress` after each game, `profile` with the statistics so far, then `done` or `error`.
+
+    Analyzes the player's latest games in the background. That goes on if the client leaves.
+    """
+    return event_stream(profile_events(username, profiles))
+
+
+async def profile_events(username: str, profiles: Profiles) -> AsyncIterator[str]:
+    async for step in profiles.follow(username):
+        yield server_event("progress", {"done": step.done, "total": step.total})
+        if profile := profiles.load(username):
+            yield server_event("profile", profile.model_dump(mode="json"))
+        if step.error:
+            yield server_event("error", {"detail": step.error})
+        elif step.finished:
+            yield server_event("done", {})
+
+
+@api.post("/players/{username}/study-plan")
+async def study_plan(username: str, profiles: PlayerProfiles, coach: TheCoach) -> StreamingResponse:
+    """Server-sent events as in `coach_events`, without the key moments."""
+    profile = profiles.load(username)
+    if not profile:
+        raise HTTPException(404, "None of this player's games have been analyzed yet. Open the profile page first.")
+    return event_stream(plan_events(profile, coach))
+
+
+async def plan_events(profile: Profile, coach: Coach) -> AsyncIterator[str]:
+    async for event in coach.study_plan(profile):
+        yield server_event(event.name, event.data)
 
 
 def get_game(game_id: str, session: Database) -> Game:
@@ -238,16 +279,20 @@ def create_app(
         ) as http:
             app.state.chesscom = ChessComClient(http, app.state.database)
             app.state.engines = EnginePool(settings, app.state.database)
+            app.state.profiles = Profiles(
+                app.state.chesscom, app.state.engines, app.state.database, settings.profile_games
+            )
             # Loading PyTorch takes seconds.
             app.state.human_model = human_model or await asyncio.to_thread(load_human_model, settings)
             app.state.coach = Coach(
                 provider or create_provider(settings), app.state.database, app.state.human_model
             )
             yield
+            await app.state.profiles.close()
             await app.state.engines.close()
         app.state.database.dispose()
 
-    app = FastAPI(title="Chess Coach API", version="0.4.0", lifespan=lifespan)
+    app = FastAPI(title="Chess Coach API", version="0.5.0", lifespan=lifespan)
     app.include_router(api)
     app.add_exception_handler(ChessComError, chesscom_error)
     return app

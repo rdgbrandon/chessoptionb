@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { askCoach, type CoachRequest, type KeyMoment, type Side } from '../api'
+import { askCoach, type CoachEvent, type KeyMoment, type Side } from '../api'
 
 export interface CoachAnswer {
   status: 'running' | 'done' | 'failed'
@@ -29,14 +29,13 @@ export interface CoachState {
   ask: (question: string, ply: number) => void
 }
 
-const STARTING: CoachAnswer = { status: 'running', text: '', lookingUp: false }
+export const STARTING: CoachAnswer = { status: 'running', text: '', lookingUp: false }
 /** Earlier questions sent along with a new one. */
 const CHAT_MEMORY = 3
 
 /** Follow one answer from its first event to its last. An aborted answer reports nothing more. */
-async function follow(
-  gameId: string,
-  request: CoachRequest,
+export async function follow(
+  events: AsyncIterable<CoachEvent>,
   signal: AbortSignal,
   onChange: (answer: CoachAnswer) => void,
 ): Promise<void> {
@@ -47,7 +46,7 @@ async function follow(
   }
   update({})
   try {
-    for await (const { name, data } of askCoach(gameId, request, signal)) {
+    for await (const { name, data } of events) {
       if (name === 'moments') update({ moments: data })
       if (name === 'text') update({ text: answer.text + data.text, lookingUp: false })
       if (name === 'reset') update({ text: '' })
@@ -79,7 +78,8 @@ export function useCoach(gameId: string, side: Side, isAnalyzed: boolean): Coach
   useEffect(() => {
     if (!isAnalyzed) return
     const controller = new AbortController()
-    void follow(gameId, { path: 'summary', body: { side } }, controller.signal, setSummary)
+    const { signal } = controller
+    void follow(askCoach(gameId, { path: 'summary', body: { side } }, signal), signal, setSummary)
     return () => controller.abort()
   }, [gameId, side, isAnalyzed, summaryAttempt])
 
@@ -87,7 +87,8 @@ export function useCoach(gameId: string, side: Side, isAnalyzed: boolean): Coach
 
   const explain = useCallback(
     (ply: number) => {
-      void follow(gameId, { path: `moves/${ply}/explain`, body: { side } }, open.current!.signal, (answer) =>
+      const { signal } = open.current!
+      void follow(askCoach(gameId, { path: `moves/${ply}/explain`, body: { side } }, signal), signal, (answer) =>
         setExplanations((current) => ({ ...current, [ply]: answer })),
       )
     },
@@ -103,7 +104,8 @@ export function useCoach(gameId: string, side: Side, isAnalyzed: boolean): Coach
       { role: 'assistant' as const, content: answer.text },
     ])
     const turns = [...earlier, { role: 'user' as const, content: question }]
-    void follow(gameId, { path: 'chat', body: { side, ply, turns } }, open.current!.signal, (answer) =>
+    const { signal } = open.current!
+    void follow(askCoach(gameId, { path: 'chat', body: { side, ply, turns } }, signal), signal, (answer) =>
       setChat([...kept, { question, ply, answer }]),
     )
   }

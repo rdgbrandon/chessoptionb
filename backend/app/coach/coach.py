@@ -1,6 +1,7 @@
 """Turns facts into an answer: runs the model and its tools, and lets only verified sentences through."""
 
 import asyncio
+import hashlib
 import json
 import re
 import time
@@ -14,12 +15,14 @@ from sqlmodel import Session
 from app.analysis.classify import Classification
 from app.analysis.human_model import HumanModel, predict_move
 from app.analysis.key_moments import key_moments
+from app.analysis.profile import Profile
 from app.analysis.words import why_illegal
 from app.coach import prompts
 from app.coach.factsheet import AnalyzedGame, game_sheet, human_facts, moment, move_sheet, notable_moves
 from app.coach.key_points import threats
 from app.coach.providers.base import Message, Original, Provider, ProviderError, ToolCall, Usage
 from app.coach.student_view import student_view
+from app.coach.study_sheet import student_rating, study_sheet
 from app.coach.tools import TOOLS, ToolBox
 from app.coach.validator import SQUARE, Check, Grounding, check, move_number, moves_in, normalize, sentences
 from app.db import CoachNote, LLMCall, store
@@ -111,6 +114,25 @@ class Coach:
             ],
             grounding=_grounding(game, sheet, student_is_white),
             note_key=(game.game.id, 0, _side(student_is_white)),
+        )
+        async for event in self._answer(task):
+            yield event
+
+    async def study_plan(self, profile: Profile) -> AsyncIterator[Event]:
+        sheet = study_sheet(profile)
+        grounding = Grounding()
+        grounding.add_facts(sheet)
+        # The same statistics give the same plan; a new game changes them.
+        fingerprint = hashlib.sha256(json.dumps(sheet).encode()).hexdigest()
+        task = Task(
+            kind="study_plan",
+            prompt_version="STUDY_PLAN_V1",
+            messages=[
+                Message("system", prompts.system_prompt(student_rating(profile))),
+                Message("user", prompts.study_plan(sheet)),
+            ],
+            grounding=grounding,
+            note_key=(fingerprint, 0, ""),
         )
         async for event in self._answer(task):
             yield event

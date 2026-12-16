@@ -62,6 +62,11 @@ it('goes from a username to the game list to a board facing the user', async () 
     expect(row).toHaveTextContent(text)
   }
 
+  expect(screen.getByRole('link', { name: 'Profile and study plan' })).toHaveAttribute(
+    'href',
+    '/players/Robert%20James%20Fischer/profile',
+  )
+
   await user.click(row)
   expect(await screen.findByRole('heading', { name: 'Grunfeld Defense' })).toBeVisible()
   expect(screen.getByTestId('board')).toHaveAttribute('data-orientation', 'black')

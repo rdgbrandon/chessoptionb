@@ -157,6 +157,83 @@ export type CoachRequest =
 export const askCoach = (gameId: string, { path, body }: CoachRequest, signal: AbortSignal) =>
   postForEvents<CoachEvent>(`${gameUrl(gameId)}/${path}`, body, signal)
 
+export type Phase = 'opening' | 'middlegame' | 'endgame'
+
+export interface Results {
+  games: number
+  wins: number
+  draws: number
+  losses: number
+  /** Wins plus half the draws. */
+  score_pct: number
+  accuracy: number | null
+}
+
+/** Forced moves do not count. */
+export interface MoveStats {
+  moves: number
+  errors: number
+  blunders: number
+  error_pct: number
+  blunder_pct: number
+  accuracy: number | null
+}
+
+export type Weakness =
+  | 'hanging_piece'
+  | 'ignored_threat'
+  | 'missed_free_piece'
+  | 'allowed_fork'
+  | 'missed_fork'
+  | 'allowed_pin'
+  | 'back_rank'
+  | 'allowed_mate'
+  | 'missed_mate'
+  | 'lost_material'
+  | 'missed_material'
+
+/** The rating after each game of one time class, oldest first. */
+export interface RatingTrend {
+  time_class: string
+  points: { end_time: number; rating: number }[]
+  change: number
+}
+
+/** A player's latest games in numbers. */
+export interface PlayerProfile {
+  username: string
+  first_game: number
+  last_game: number
+  results: Results
+  moves: MoveStats
+  /** Errors with at least one of the `weaknesses`. */
+  errors_explained: number
+  blunders_per_game: number
+  by_color: (Results & { name: Side })[]
+  by_time_class: (Results & { name: string })[]
+  by_opening: (Results & { name: string; side: Side })[]
+  by_phase: (MoveStats & { phase: Phase })[]
+  /** Moves with under 10% of the clock left, and all others. Null if there were none. */
+  clock: { low: MoveStats; other: MoveStats } | null
+  /** Most frequent first: how often, and in how many games. */
+  weaknesses: { weakness: Weakness; count: number; games: number }[]
+  ratings: RatingTrend[]
+}
+
+/** `profile` has the statistics of the games analyzed so far. The last event is `done` or `error`. */
+export type ProfileEvent =
+  | { name: 'progress'; data: { done: number; total: number } }
+  | { name: 'profile'; data: PlayerProfile }
+  | { name: 'done'; data: object }
+  | { name: 'error'; data: { detail: string } }
+
+/** Analyze the player's latest games, or follow the analysis that is already going on. */
+export const buildProfile = (username: string, signal: AbortSignal) =>
+  postForEvents<ProfileEvent>(`${playerUrl(username)}/profile`, undefined, signal)
+
+export const askForStudyPlan = (username: string, signal: AbortSignal) =>
+  postForEvents<CoachEvent>(`${playerUrl(username)}/study-plan`, undefined, signal)
+
 /** POST, then yield the server-sent events of the response. Rejects like `getJson`. */
 async function* postForEvents<Event>(path: string, body: object | undefined, signal: AbortSignal): AsyncGenerator<Event> {
   let response: Response

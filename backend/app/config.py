@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     engine_multipv: int = 3
     engine_pool_size: int = 2
 
+    # How many of a player's latest games the profile is based on.
+    profile_games: int = 50
+
     llm_provider: Literal["api", "ollama"] = "ollama"
     api_vendor: Literal["anthropic", "openai"] = "anthropic"
     anthropic_api_key: str = ""

@@ -2,7 +2,7 @@
 
 An AI chess coach for Chess.com players. It imports your games, analyzes them with Stockfish, classifies every move with deterministic rules, and uses an LLM to explain the results. The LLM only ever explains facts that Stockfish or code has verified.
 
-**Status:** Milestones 1 to 4b are done. Enter a Chess.com username and pick one of the latest 20 games. Stockfish reviews it: an evaluation bar and graph, a label on every move, and an approximate accuracy for both players. Then the coach sums up the game, explains any move on request, plays the engine's lines on the board, lets you retry a mistake, and answers questions. Optionally, a model of human play shows what other players of your level would have done, and which pieces draw them to a move. The coach runs on a local model by default, so it needs no API key. See [CLAUDE.md](CLAUDE.md) for the full specification.
+**Status:** Milestones 1 to 5 are done. Enter a Chess.com username and pick one of the latest 20 games. Stockfish reviews it: an evaluation bar and graph, a label on every move, and an approximate accuracy for both players. Then the coach sums up the game, explains any move on request, plays the engine's lines on the board, lets you retry a mistake, and answers questions. Optionally, a model of human play shows what other players of your level would have done, and which pieces draw them to a move. A profile page shows what your last 50 games have in common, and the coach turns it into a plan for the week. The coach runs on a local model by default, so it needs no API key. See [CLAUDE.md](CLAUDE.md) for the full specification.
 
 ## Run it
 
@@ -28,6 +28,8 @@ Then open http://localhost:5173. The first run installs dependencies and creates
 
 - `STOCKFISH_PATH`: the full path of your Stockfish program. Docker ignores this and uses its own copy.
 - `CHESSCOM_USER_AGENT`: your own contact address, which Chess.com asks API clients to provide.
+
+- `PROFILE_GAMES`: how many of the latest games the profile covers (50 unless you change it).
 
 Restart the app after changing `.env`.
 
@@ -92,8 +94,9 @@ The tests use recorded Stockfish output, so they run without Stockfish. One extr
 - `backend/`: FastAPI app. All routes are under `/api`.
 - `frontend/`: React, Vite, TypeScript and Tailwind. The dev server and the nginx image both proxy `/api` to the backend, so no CORS setup is needed.
 - `backend/app/analysis/`: the move classification rules, all plain code.
+- `backend/app/analysis/profile.py`: the statistics over many games. `weaknesses.py` names what went wrong in each error, and `backend/app/profiles.py` runs the analysis in the background.
 - `backend/app/analysis/human_model.py` and `maia.py`: what players of a level would play, and why.
-- `backend/app/coach/`: the coach. `factsheet.py` and `key_points.py` write the facts, `prompts.py` holds every prompt, `validator.py` checks the answers, `tools.py` holds the engine lookups and `providers/` the language models.
+- `backend/app/coach/`: the coach. `factsheet.py` and `key_points.py` write the facts, `prompts.py` holds every prompt, `validator.py` checks the answers, `study_sheet.py` and `citations.py` do the same two jobs for the study plan, `tools.py` holds the engine lookups and `providers/` the language models.
 - `backend/data/openings.tsv`: named openings from [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0).
 - `scripts/run.py`: the task runner behind the Makefile.
 
@@ -139,6 +142,44 @@ Every move of 3 recorded games was explained (Morphy at the Opera, Byrne against
 So that the validator does not grade itself, a separate script replayed the moves in the shown explanations on a board. All of them were possible in the position or along the engine's lines. The moves that the summaries name by number are all real key moments.
 
 The second attempts had other reasons. The larger model sometimes writes "my bishop" in the role of the opponent, gives the opponent's winning chances to the student, or writes numbers as words. The validator catches all three.
+
+## The player profile
+
+**Profile and study plan** on the game list opens a page about your last 50 games: results and accuracy by color, time control and opening; errors by phase and by time left on the clock; what goes wrong most often; and your rating after each game. At the top, the coach writes a plan for the week.
+
+The first time takes about 6 minutes for 50 games with the default 2 engines. The page fills up game by game, and the work goes on if you leave. Every finished game is kept, so the next visit only analyzes new ones.
+
+**What goes wrong** is decided by code for every error, from the engine's lines:
+
+| Shown as | Counted when |
+|---|---|
+| Left a piece hanging | the move put or left a piece where it can be taken, and it is lost in the engine's line |
+| Overlooked a piece in danger | the piece was attacked before the move, and the best move would have saved it |
+| Allowed or missed a fork or pin | the first move of the line creates it, and the line then wins at least 2 pawns' worth with it |
+| Allowed or missed a checkmate | the engine finds a forced checkmate |
+| Was hit on the back rank | the opponent's best reply is a check on the first rank, where the king has no way out |
+| Missed a free piece | the best move takes a piece that is not protected well enough |
+| Lost or missed material to another short tactic | none of the above fits, but the line wins material |
+
+Most errors have no such simple cause. Over 150 games of 3 players, 167 of 995 errors (17%) got a name. The page says how many, and the rest still count in the shares by phase and by time.
+
+### How the study plan stays truthful
+
+1. **Code decides what to work on.** It ranks the weaknesses, phases, openings and time trouble by the winning chances they cost over all games, and passes on the top 3. Fewer than 3 errors or 4 games do not count as a pattern.
+2. **Code writes every statistic as a finished sentence,** such as "You left a piece hanging 9 times, in 8 of your last 50 games." The advice for each weakness is also written in advance. The model combines them into a plan and adds how long to practice.
+3. **Every number in the plan is checked against the statistic it belongs to.** It is not enough that the number exists: the accuracy in the endgame cannot be cited for the middlegame, "12 lost games" cannot turn into "hanging 12 times", and "nine" counts like 9. Claims of progress are rejected, because the statistics do not show any.
+
+Both local models wrote 3 plans each for 3 real players:
+
+| | `qwen3:4b-instruct` | `qwen3.5:9b-q4_K_M` |
+|---|---|---|
+| Plans | 9 | 9 |
+| Statistics cited | 100 | 135 |
+| **Not in the profile, as shown to the player** | **0** | **0** |
+| Plans that needed a second attempt | 2 | 0 |
+| Sentences dropped | 0 | 0 |
+
+These were counted by a separate script, not by the validator. The only other numbers are the plan's own, such as "20 minutes on three days". Both second attempts were needed because the model wrote "you're making progress".
 
 ## Why a human plays a move
 
@@ -226,6 +267,20 @@ Limits to know about:
 - The validator checks what is named, not every relation between the things it names. "Your opponent's pawn takes your knight" can pass when it was really the bishop that takes, as long as each piece stands where the sentence says.
 - What a player wanted with a move is a guess, based on what the move does on the board. The coach says "probably".
 - The small default model writes more plainly than the larger one and sometimes leaves out details.
+
+### The profile
+
+- **The expected points that a weakness costs decide its rank,** not how often it happens. Ten small slips matter less than three lost queens.
+- **Openings are grouped by family and color.** "Sicilian Defense Open Variation" and "Sicilian Defense Closed" count together. Otherwise almost every opening would have only one game.
+- **A fork or pin counts only if it wins something.** In real games, 21 of 57 forks on the board won nothing.
+- **A review that you open goes first.** Background work never queues more positions than there are engines.
+- **At most 2 of the 3 topics are tactical weaknesses,** so that a plan can also cover an opening, a phase or the clock.
+
+Limits to know about:
+
+- The check of the study plan looks at numbers, not at every conclusion. "This shows you can handle sharp positions" can pass after a true statistic.
+- "Under 10% of the clock" needs clock times, so daily games do not count there.
+- An opening with 4 games is enough for the plan to mention it. That is a hint, not proof.
 
 ### The human model
 
