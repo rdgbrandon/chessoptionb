@@ -39,8 +39,8 @@ def test_a_move_that_does_not_exist_is_refused(humans, ply):
 
 
 def test_the_app_says_whether_it_has_a_human_model(humans, api):
-    assert humans.get("/api/features").json() == {"human_model": True}
-    assert api.get("/api/features").json() == {"human_model": False}
+    assert humans.get("/api/features").json()["human_model"] is True
+    assert api.get("/api/features").json()["human_model"] is False
 
 
 def test_without_a_human_model_the_board_gets_nothing(api):

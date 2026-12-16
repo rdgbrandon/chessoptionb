@@ -50,10 +50,18 @@ class CoachDescription(BaseModel):
     replaces: str | None = None
 
 
+class LanguageModel(BaseModel):
+    """What writes the coach's answers."""
+
+    provider: str
+    model: str
+
+
 class Features(BaseModel):
     """What this installation can do beyond the basics."""
 
     human_model: bool
+    language_model: LanguageModel
 
 
 class HumanMove(BaseModel):

@@ -2,13 +2,14 @@
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Annotated
 
 import chess
 import httpx
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlmodel import Session
 
@@ -38,6 +39,7 @@ from app.schemas import (
     GameDetail,
     GameListItem,
     HumanMove,
+    LanguageModel,
     PlayerSummary,
     StudentSide,
     WithCoach,
@@ -72,6 +74,16 @@ def get_human_model(request: Request) -> HumanModel | None:
     return request.app.state.human_model
 
 
+def get_llm(request: Request) -> Provider:
+    return request.app.state.llm
+
+
+def coach_allowed(request: Request, country: Annotated[str | None, Header(alias="x-vercel-ip-country")] = None) -> None:
+    """Refuse where the site may not offer its language model. Vercel names the visitor's country in this header."""
+    if country and country in request.app.state.blocked_countries:
+        raise HTTPException(403, "The coach is not available in your country yet. Reviews and statistics work as usual.")
+
+
 def get_session(request: Request):
     with Session(request.app.state.database) as session:
         yield session
@@ -83,6 +95,9 @@ TheCoach = Annotated[Coach, Depends(get_coach)]
 Coaches = Annotated[Roster, Depends(get_roster)]
 PlayerProfiles = Annotated[Profiles, Depends(get_profiles)]
 Humans = Annotated[HumanModel | None, Depends(get_human_model)]
+Llm = Annotated[Provider, Depends(get_llm)]
+# For every route that asks the language model.
+ASKS_THE_COACH = [Depends(coach_allowed)]
 Database = Annotated[Session, Depends(get_session)]
 
 
@@ -92,8 +107,10 @@ async def health() -> dict[str, str]:
 
 
 @api.get("/features")
-async def features(human_model: Humans) -> Features:
-    return Features(human_model=human_model is not None)
+async def features(human_model: Humans, llm: Llm) -> Features:
+    return Features(
+        human_model=human_model is not None, language_model=LanguageModel(provider=llm.name, model=llm.model)
+    )
 
 
 @api.get("/players/{username}")
@@ -129,7 +146,7 @@ async def coaches(roster: Coaches, own: Annotated[list[str], Query(max_length=50
     return roster.all(own)
 
 
-@api.post("/coaches")
+@api.post("/coaches", dependencies=ASKS_THE_COACH)
 async def create_coach(request: CoachDescription, roster: Coaches) -> NewCoach:
     """Have the model invent a coach from a description."""
     if request.replaces:
@@ -183,7 +200,7 @@ async def profile_events(username: str, profiles: Profiles) -> AsyncIterator[str
             yield server_event("done", {})
 
 
-@api.post("/players/{username}/study-plan")
+@api.post("/players/{username}/study-plan", dependencies=ASKS_THE_COACH)
 async def study_plan(
     username: str, request: WithCoach, profiles: PlayerProfiles, coach: TheCoach, roster: Coaches
 ) -> StreamingResponse:
@@ -306,7 +323,7 @@ def relationship_with(game: Game, request: StudentSide, roster: Roster, profiles
     return Relationship(find_coach(request.coach, roster), profiles.remembered(username))
 
 
-@api.post("/games/{game_id}/moves/{ply}/explain")
+@api.post("/games/{game_id}/moves/{ply}/explain", dependencies=ASKS_THE_COACH)
 async def explain_move(
     game: ImportedGame,
     ply: int,
@@ -328,7 +345,7 @@ async def explain_move(
     return event_stream(coach_events(game, engines, answer))
 
 
-@api.post("/games/{game_id}/summary")
+@api.post("/games/{game_id}/summary", dependencies=ASKS_THE_COACH)
 async def summarize_game(
     game: ImportedGame,
     student: StudentSide,
@@ -344,7 +361,7 @@ async def summarize_game(
     )
 
 
-@api.post("/games/{game_id}/chat")
+@api.post("/games/{game_id}/chat", dependencies=ASKS_THE_COACH)
 async def chat(
     game: ImportedGame,
     question: ChatRequest,
@@ -428,7 +445,8 @@ def create_app(
             )
             # Loading PyTorch takes seconds.
             app.state.human_model = human_model or await asyncio.to_thread(load_human_model, settings)
-            llm = provider or create_provider(settings)
+            app.state.llm = llm = provider or create_provider(settings)
+            app.state.blocked_countries = set(re.findall("[A-Z]{2}", settings.coach_blocked_countries.upper()))
             app.state.coach = Coach(llm, app.state.database, app.state.human_model)
             app.state.roster = Roster(llm, app.state.database)
             yield

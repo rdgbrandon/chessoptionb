@@ -1,0 +1,10 @@
+# For your own API key: leaves out the local language model and its download.
+# Put the key into .env first (see README, "With your own API key"), then:
+# docker compose -f docker-compose.yml -f docker-compose.api-key.yml up --build
+
+services:
+  # A profile that nobody starts switches both containers off.
+  ollama:
+    profiles: ["unused"]
+  model:
+    profiles: ["unused"]

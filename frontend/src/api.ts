@@ -35,6 +35,8 @@ export interface GameDetail {
 /** What this installation can do beyond the basics. */
 export interface Features {
   human_model: boolean
+  /** What writes the coach's answers. */
+  language_model: { provider: string; model: string }
 }
 
 /** What players of the mover's level would play, according to Maia-3. Shares go from 0 to 1. */

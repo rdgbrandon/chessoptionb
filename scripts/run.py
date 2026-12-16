@@ -95,7 +95,8 @@ def prepare_model(env_file):
         print(
             f"\nThe coach needs Ollama, and it does not answer at {url}.\n"
             "Install it from https://ollama.com/download or start it, then run this again.\n"
-            "Until then, everything except the coach works.",
+            "Until then, everything except the coach works. Do you have an API key of your own? Then open\n"
+            "http://localhost:5173/coaches and click \"Use my own API key\".",
             flush=True,
         )
         return

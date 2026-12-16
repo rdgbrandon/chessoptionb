@@ -35,12 +35,16 @@ class Settings(BaseSettings):
     history_games: int = 500
 
     llm_provider: Literal["api", "ollama"] = "ollama"
-    api_vendor: Literal["anthropic", "openai"] = "anthropic"
+    api_vendor: Literal["anthropic", "openai", "gemini"] = "anthropic"
     anthropic_api_key: str = ""
     openai_api_key: str = ""
+    gemini_api_key: str = ""
     api_model: str = ""
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "qwen3:4b-instruct"
+
+    # Country codes, such as "DE,FR", where a public site may not offer its language model. Only works on Vercel.
+    coach_blocked_countries: str = ""
 
     maia_enabled: bool = False
     maia_model: str = "maia3-5m"

@@ -16,7 +16,7 @@ The coach runs on a local model by default, so it needs no account and no API ke
 
 ## Run it
 
-Everything runs on your own computer, including the coach's language model. You need no account and no API key.
+Everything runs on your own computer, including the coach's language model. You need no account and no API key. If you have a key, you can [use it instead](#with-your-own-api-key).
 
 ### With Docker (easiest)
 
@@ -58,6 +58,22 @@ python scripts/run.py dev
 
 On a Mac or Linux, the command may be `python3`. `make dev` does the same. The first start installs the dependencies, finds Stockfish and downloads the language model. Then open http://localhost:5173.
 
+### With your own API key
+
+A hosted model needs no large download and no graphics card, but the vendor may charge for the answers. Which key do you have?
+
+| Key from | Lines for `.env` | Model, unless you set `API_MODEL` |
+|---|---|---|
+| [Anthropic](https://platform.claude.com/settings/keys) (Claude) | `LLM_PROVIDER=api`<br>`API_VENDOR=anthropic`<br>`ANTHROPIC_API_KEY=your-key` | `claude-opus-5-5` |
+| [OpenAI](https://platform.openai.com/api-keys) (ChatGPT) | `LLM_PROVIDER=api`<br>`API_VENDOR=openai`<br>`OPENAI_API_KEY=your-key` | `gpt-6-luna` |
+| [Google](https://aistudio.google.com/apikey) (Gemini) | `LLM_PROVIDER=api`<br>`API_VENDOR=gemini`<br>`GEMINI_API_KEY=your-key` | `gemini-3.5-flash-lite` |
+
+1. In the project's folder, copy `.env.example` and name the copy `.env`, unless the file is already there.
+2. Put the three lines for your key at the end of `.env`.
+3. Start the app. With Docker, this command leaves out the local model: `docker compose -f docker-compose.yml -f docker-compose.api-key.yml up --build`. Without Docker, it is `python scripts/run.py dev` as before.
+
+The app itself explains this too: open **Choose your coach** and click **Use my own API key**. Keep the key in `.env` only. Git ignores that file, so the key does not end up on GitHub.
+
 ### Settings
 
 The app works without any changes. To adjust something, edit `.env` and start the app again. `make dev` creates the file; with Docker, copy `.env.example` to `.env` yourself.
@@ -80,8 +96,6 @@ Everything except the coach works without a language model. To use a different o
 
 This project also contains a [trained version](#the-fine-tuned-model) of the small model, which you can build yourself.
 
-To use a hosted model instead, set `LLM_PROVIDER=api`, `API_VENDOR` (`anthropic` or `openai`) and the matching key in `.env`. `API_MODEL` is optional for Anthropic (the default is `claude-opus-5-5`) and required for OpenAI.
-
 ### What other players would do (optional)
 
 Set `MAIA_ENABLED=true` in `.env` and start the app again. The first start installs [Maia-3](https://github.com/CSSLab/maia3), which needs about 600 MB of disk space and no graphics card. With Docker, add `--build`.
@@ -99,7 +113,10 @@ Every move in the review then has a **Human view** button, and the coach mention
 | `LLM_PROVIDER` | `api`, because Vercel cannot reach the Ollama on your computer |
 | `API_VENDOR` and its key | as described above. Keep the key in Vercel only. |
 
-Google Gemini works through the OpenAI option: set `API_VENDOR=openai`, `OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/`, `API_MODEL` (tested with `gemini-3.5-flash-lite`) and your Google key as `OPENAI_API_KEY`. Google's free tier may not be offered to users in the EEA, Switzerland and the UK, so a public site needs the paid tier or has to block the coach there.
+Two more settings matter for a public site:
+
+- `COACH_BLOCKED_COUNTRIES`: country codes, such as `DE,FR`, where the coach is switched off. Google does not allow its free Gemini tier for users in the EEA, Switzerland and the UK, so a public site needs the paid tier or this block.
+- `PROFILE_GAMES` and `HISTORY_GAMES`: choose small numbers, because a request on Vercel may only run for a few minutes.
 
 ### Keyboard
 
@@ -486,6 +503,7 @@ With the fact sheet, the same model made none of these mistakes.
 ### The coach
 
 - **A local model comes first.** The specification starts with a hosted model. This project uses a local one by default, so it runs without an account or costs, and your questions stay on your computer. Of the hosted options, only Google Gemini has been tested against the real service; Anthropic and OpenAI only against simulated servers.
+- **The app never asks for an API key.** It explains where the key goes, which is the `.env` file. A key typed into a web page could end up in the browser's memory or in a log.
 - **Other moves of the game must be named with their number.** The specification allows any move of the game. That let "Qh5 was better" pass, just because Qh5 was played 20 moves later.
 - **Explanations cannot call tools.** Their fact sheet is complete, and small models call tools when they don't need to. Only the chat has them.
 - **Answers appear sentence by sentence,** not word by word, because only a whole sentence can be checked. If a retry is needed, the text starts over.

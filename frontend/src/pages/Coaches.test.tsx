@@ -117,6 +117,36 @@ describe('the coaches page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Ollama is not running.')
   })
 
+  it('asks which API key the user has and says where to put it', async () => {
+    answers['GET /api/features'] = { body: { human_model: false, language_model: { provider: 'ollama', model: 'qwen' } } }
+    const user = renderCoaches()
+    const section = within(await screen.findByRole('region', { name: "The coach's language model" }))
+    expect(section.getByText(/runs on your own computer/)).toBeVisible()
+
+    await user.click(section.getByRole('button', { name: 'Use my own API key' }))
+    await user.click(section.getByRole('radio', { name: 'Google (Gemini)' }))
+
+    expect(section.getByRole('heading', { name: 'Where to put your Google key' })).toBeVisible()
+    expect(section.getByText(/API_VENDOR=gemini\s+GEMINI_API_KEY=your-key/)).toBeVisible()
+    await user.click(section.getAllByRole('button', { name: 'Copy' })[0]!)
+    expect(await navigator.clipboard.readText()).toBe('LLM_PROVIDER=api\nAPI_VENDOR=gemini\nGEMINI_API_KEY=your-key')
+
+    await user.click(section.getByRole('radio', { name: 'Anthropic (Claude)' }))
+    expect(section.getByText(/ANTHROPIC_API_KEY=your-key/)).toBeVisible()
+    expect(section.queryByText(/GEMINI_API_KEY/)).toBeNull()
+    expect(section.queryByRole('textbox'), 'the key itself never goes into the browser').toBeNull()
+  })
+
+  it('only names a hosted model', async () => {
+    answers['GET /api/features'] = {
+      body: { human_model: false, language_model: { provider: 'gemini', model: 'gemini-3.5-flash-lite' } },
+    }
+    renderCoaches()
+    const section = within(await screen.findByRole('region', { name: "The coach's language model" }))
+    expect(section.getByText(/The answers come from/)).toHaveTextContent('gemini-3.5-flash-lite by Google.')
+    expect(section.queryByRole('button')).toBeNull()
+  })
+
   it('changes every field of an own coach by hand', async () => {
     localStorage.setItem('chess-coach.coaches', JSON.stringify({ own: ['abc'] }))
     const user = renderCoaches()

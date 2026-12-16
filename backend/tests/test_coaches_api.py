@@ -197,3 +197,32 @@ def test_a_coach_without_a_game_still_plans(start):
     assert "Coach Otis" in prompts_of(client)[0]
 
 
+def test_the_app_names_the_language_model(start):
+    assert start().get("/api/features").json()["language_model"] == {"provider": "scripted", "model": "test"}
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/api/coaches", {"description": WANTED}),
+        ("/api/players/alice/study-plan", {}),
+        (f"/api/games/{GAME}/summary", {"side": "white"}),
+        (f"/api/games/{GAME}/moves/3/explain", {"side": "white"}),
+        (f"/api/games/{GAME}/chat", {"side": "white", "ply": 3, "turns": [{"role": "user", "content": "Why?"}]}),
+    ],
+)
+def test_a_site_can_switch_the_coach_off_in_some_countries(start, path, body):
+    client = start(draft(), draft())
+    client.app.state.blocked_countries = {"ES", "FR"}
+
+    refused = client.post(path, json=body, headers={"x-vercel-ip-country": "ES"})
+    assert refused.status_code == 403 and "not available in your country" in refused.json()["detail"]
+    for headers in ({"x-vercel-ip-country": "US"}, {}):
+        # The games are not imported here, so some of these requests end with a 404.
+        assert client.post(path, json=body, headers=headers).status_code in (200, 404)
+
+
+def test_the_blocked_countries_come_from_the_settings(chesscom, tmp_path):
+    settings = Settings(_env_file=None, database_path=str(tmp_path / "test.db"), coach_blocked_countries="es, FR")
+    with TestClient(create_app(settings, httpx.MockTransport(chesscom), ScriptedModel())) as client:
+        assert client.app.state.blocked_countries == {"ES", "FR"}

@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router'
 import { createCoach, saveCoach, type Coach } from '../api'
 import CoachAvatar from '../components/CoachAvatar'
 import CoachForm from '../components/CoachForm'
+import LanguageModel from '../components/LanguageModel'
 import { Loading } from '../components/Status'
 import { useCoaches } from '../hooks/useCoaches'
 import { FOCUSES, TEACHING_STYLES } from '../lib/coaches'
@@ -44,6 +45,9 @@ export default function Coaches() {
           <Group title="Your own coaches" note="This browser remembers them." coaches={own} />
         </div>
       )}
+      <div className="mt-6">
+        <LanguageModel />
+      </div>
     </main>
   )
 }

@@ -8,7 +8,7 @@ import httpx2
 import pytest
 
 from app.coach.providers import create_provider
-from app.coach.providers.api import AnthropicProvider, OpenAIProvider
+from app.coach.providers.api import AnthropicProvider, GeminiProvider, OpenAIProvider
 from app.coach.providers.base import Message, Original, ProviderError, Tool, ToolCall, Usage
 from app.coach.providers.ollama import OllamaProvider
 from app.config import Settings
@@ -241,8 +241,39 @@ def test_openai_returns_a_signed_tool_call_unchanged():
 def test_openai_problems_are_explained():
     with pytest.raises(ProviderError, match="OPENAI_API_KEY"):
         collect(openai(Server(401, '{"error": {"message": "bad key"}}')))
-    with pytest.raises(ProviderError, match="API_MODEL"):
-        collect(openai(Server(200, ""), model=""))
+    with pytest.raises(ProviderError, match="no OpenAI key yet. Set OPENAI_API_KEY"):
+        collect(openai(Server(200, ""), key=""))
+
+
+def test_openai_has_a_default_model_that_may_use_tools():
+    server = Server(200, openai_chunks({"content": "Ok."}))
+    collect(openai(server, model=""))
+    assert (server.request["model"], server.request["reasoning_effort"]) == ("gpt-6-luna", "none")
+
+    collect(openai(server, model="gpt-4.1"))
+    assert "reasoning_effort" not in server.request, "older models do not know this setting"
+
+
+def test_gemini_works_like_openai_at_its_own_address():
+    addresses = []
+
+    def google(request: httpx.Request) -> httpx.Response:
+        addresses.append(str(request.url))
+        return server(request)
+
+    def gemini(key="key") -> GeminiProvider:
+        return GeminiProvider(key, "", httpx.AsyncClient(transport=httpx.MockTransport(google)))
+
+    server = Server(200, openai_chunks({"content": "Ok."}))
+    assert collect(gemini()) == ["Ok.", Usage(50, 7)]
+    assert addresses == ["https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"]
+    assert server.request["model"] == "gemini-3.5-flash-lite"
+
+    with pytest.raises(ProviderError, match="Set GEMINI_API_KEY"):
+        collect(gemini(key=""))
+    server = Server(401, '{"error": {"message": "bad key"}}')
+    with pytest.raises(ProviderError, match="Google Gemini did not accept the API key. Check GEMINI_API_KEY"):
+        collect(gemini())
 
 
 @pytest.mark.parametrize(
@@ -251,6 +282,7 @@ def test_openai_problems_are_explained():
         ({}, OllamaProvider),
         ({"llm_provider": "api", "anthropic_api_key": "key"}, AnthropicProvider),
         ({"llm_provider": "api", "api_vendor": "openai"}, OpenAIProvider),
+        ({"llm_provider": "api", "api_vendor": "gemini"}, GeminiProvider),
     ],
 )
 def test_settings_choose_the_provider(settings, kind):

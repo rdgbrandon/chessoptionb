@@ -1,4 +1,4 @@
-"""Hosted models: Anthropic or OpenAI, through their official SDKs."""
+"""Hosted models: Anthropic, OpenAI and Google Gemini, through the official SDKs of the first two."""
 
 import json
 from collections.abc import AsyncIterator, Sequence
@@ -9,6 +9,8 @@ import openai
 from app.coach.providers.base import Message, Original, Part, Provider, ProviderError, Tool, ToolCall, Usage
 
 ANTHROPIC_DEFAULT_MODEL = "claude-opus-5-5"
+OPENAI_DEFAULT_MODEL = "gpt-6-luna"
+GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite"
 # Answers are short; the rest is room for the model to think.
 MAX_TOKENS = 8000
 
@@ -84,9 +86,14 @@ def _to_anthropic(messages: Sequence[Message]) -> list[dict]:
 
 class OpenAIProvider(Provider):
     name = "openai"
+    # For the messages to the user.
+    vendor, key_name = "OpenAI", "OPENAI_API_KEY"
+    default_model = OPENAI_DEFAULT_MODEL
+    # None is OpenAI itself, or the address in the variable OPENAI_BASE_URL.
+    base_url: str | None = None
 
     def __init__(self, api_key: str, model: str, http_client: object = None):
-        self.model = model
+        self.model = model or self.default_model
         self._api_key = api_key
         self._http_client = http_client
 
@@ -97,8 +104,8 @@ class OpenAIProvider(Provider):
         may_call: bool = True,
         schema: dict | None = None,
     ) -> AsyncIterator[Part]:
-        if not self._api_key or not self.model:
-            raise ProviderError("Set OPENAI_API_KEY and API_MODEL in .env to use OpenAI.")
+        if not self._api_key:
+            raise ProviderError(f"There is no {self.vendor} key yet. Set {self.key_name} in .env, then restart the app.")
         request: dict = {
             "model": self.model,
             "max_completion_tokens": MAX_TOKENS,
@@ -106,6 +113,9 @@ class OpenAIProvider(Provider):
             "stream": True,
             "stream_options": {"include_usage": True},
         }
+        if self.model.startswith("gpt-6"):
+            # These models can only call tools here if they do not reason first.
+            request["reasoning_effort"] = "none"
         if tools:
             request["tools"] = [
                 {
@@ -119,7 +129,9 @@ class OpenAIProvider(Provider):
         calls: dict[int, dict[str, str]] = {}
         extras: dict[int, dict] = {}
         try:
-            async with openai.AsyncOpenAI(api_key=self._api_key, http_client=self._http_client) as client:
+            async with openai.AsyncOpenAI(
+                api_key=self._api_key, base_url=self.base_url, http_client=self._http_client
+            ) as client:
                 async for chunk in await client.chat.completions.create(**request):
                     if chunk.usage:
                         yield Usage(chunk.usage.prompt_tokens, chunk.usage.completion_tokens)
@@ -135,13 +147,13 @@ class OpenAIProvider(Provider):
                         call["name"] += piece.function.name or ""
                         call["args"] += piece.function.arguments or ""
         except openai.AuthenticationError as error:
-            raise ProviderError("OpenAI did not accept the API key. Check OPENAI_API_KEY in .env.") from error
+            raise ProviderError(f"{self.vendor} did not accept the API key. Check {self.key_name} in .env.") from error
         except openai.RateLimitError as error:
-            raise ProviderError("The OpenAI rate limit or quota is reached. Try again later.") from error
+            raise ProviderError(f"The {self.vendor} rate limit or quota is reached. Try again later.") from error
         except openai.APIStatusError as error:
-            raise ProviderError(f"OpenAI reported a problem: {error.message}") from error
+            raise ProviderError(f"{self.vendor} reported a problem: {error.message}") from error
         except openai.APIConnectionError as error:
-            raise ProviderError("OpenAI could not be reached. Check the internet connection.") from error
+            raise ProviderError(f"{self.vendor} could not be reached. Check the internet connection.") from error
         for call in calls.values():
             yield ToolCall(call["name"], _arguments(call["args"]), call["id"])
         if any(extras.values()):
@@ -155,6 +167,15 @@ class OpenAIProvider(Provider):
                 }
                 for index, call in calls.items()
             ])
+
+
+class GeminiProvider(OpenAIProvider):
+    """Google offers Gemini through an interface that works like OpenAI's."""
+
+    name = "gemini"
+    vendor, key_name = "Google Gemini", "GEMINI_API_KEY"
+    default_model = GEMINI_DEFAULT_MODEL
+    base_url = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 
 def _arguments(text: str) -> dict:
